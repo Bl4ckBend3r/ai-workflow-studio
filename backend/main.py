@@ -292,7 +292,8 @@ Order is sequential. Allowed steps: brief, edit (append text), image (PNG slide)
 approval, video (HyperFrames), output (TXT). Provide Polish labels. Start with brief, end output.
 Place approval before media. Video requires text with one nonempty line per scene (max 90 chars),
 scenes 1..12, duration in whole seconds >= scenes <=60, format 9:16 or 16:9, fps 24 or 30,
-animation Typografia or 2D or Motion Graphics. Use only text and parameters, no code or URLs.
+animation Typografia, 2D, Motion Graphics, Infografika, Parallax 2.5D or Izometria.
+Use only text and parameters, no code or URLs.
 User brief follows.\n"""
     try:
         with tempfile.TemporaryDirectory(dir=DATA) as folder:

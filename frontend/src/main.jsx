@@ -26,7 +26,7 @@ const nodeTypes={studio:NodeView};
 const normalize=(wf)=>({nodes:wf.nodes.map(n=>({...n,type:'studio',data:{...n.data}})),edges:wf.edges.map(e=>({...edge(e.source,e.target),id:e.id||`${e.source}-${e.target}`}))});
 const preset={engine:'hyperframes',animation:'Typografia',style:'Noc',scenes:3,duration:9,format:'16:9',resolution:720,fps:24,transition:'Cięcie',subtitles:true,music:false,effects:false,text:'Pierwsze światło\nWschód słońca\nPoczątek dnia'}
 function FilmFields({data,change,disabled}){
- const options={animation:['Animacja','Typografia','Motion Graphics','2D','Infografika'],style:['Styl','Noc','Świt'],format:['Proporcje','16:9','9:16','1:1'],resolution:['Rozdzielczość',720,1080],fps:['FPS',24,30,60],transition:['Przejście','Cięcie','Przenikanie']}
+ const options={animation:['Animacja','Typografia','Motion Graphics','2D','Infografika','Parallax 2.5D','Izometria'],style:['Styl','Noc','Świt'],format:['Proporcje','16:9','9:16','1:1'],resolution:['Rozdzielczość',720,1080],fps:['FPS',24,30,60],transition:['Przejście','Cięcie','Przenikanie']}
  return <fieldset disabled={disabled} className="film">
  <div className="two">{Object.entries(options).map(([k,[label,...values]])=><label key={k}>{label}<select value={data[k]} onChange={e=>change(k,typeof values[0]==='number'?+e.target.value:e.target.value)}>{values.map(v=><option key={v}>{v}</option>)}</select></label>)}
  {['scenes','duration'].map((k,i)=><label key={k}>{i?'Sekundy':'Liczba scen'}<input type="number" min="1" max={i?60:12} value={data[k]} onChange={e=>change(k,+e.target.value)}/></label>)}</div>
@@ -49,7 +49,7 @@ function Wizard({load,tools,active}){
  <FilmFields data={data} change={(k,v)=>set({...data,[k]:v})}/></div>
  <div><div className={'sample '+(data.style==='Noc'?'':'dawn')}><small>01 / {data.scenes} · Szkic</small><h2>{data.text.split('\n')[0]}</h2></div>
  <h2>HyperFrames</h2><p>{missing.length?'Brakuje w PATH · '+missing.join(', '):'Wykryto CLI. Render wymaga lokalnego Chrome i HYPERFRAMES_BROWSER_PATH.'}</p>
- <p>Szablony 2D, ruchome kształty, typografia i wykres postępu. Parallax 2.5D, izometria, 3D i sceny AI wymagają dodatkowych szablonów lub adapterów.</p>
+ <p>HyperFrames: 2D, Motion Graphics, typografia, infografika, paralaksa 2.5D i izometria. Modelowanie 3D i sceny AI wymagają dodatkowych silników.</p>
  {!valid&&<p className="error-text">Sprawdź temat, liczbę i długość linii oraz minimum sekundę na scenę.</p>}
  <button disabled={!valid||active} className="primary">Otwórz w edytorze <ArrowRight size={16}/></button></div></form></section>
 }

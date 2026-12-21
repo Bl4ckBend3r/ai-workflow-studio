@@ -119,6 +119,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(done["steps"]["n0"],failed["steps"]["n0"])
         self.assertTrue(client.get(done["steps"]["n1"]["result"]["url"]).content.startswith(b"RIFF"))
 
+    @unittest.skipUnless(os.getenv("TEST_HF") == "1", "Opt-in HyperFrames")
+    def test_depth_templates_render_motion(self):
+        import subprocess
+        samples = []
+        for animation in ("Parallax 2.5D", "Izometria"):
+            with self.subTest(animation=animation):
+                data = wf("video")
+                data["nodes"][0]["data"].update(
+                    engine="hyperframes", text="Scena", scenes=1, duration=1,
+                    animation=animation, fps=24, subtitles=False,
+                )
+                rid = client.post("/api/runs", json={"workflow": data, "mode": "execute"}).json()["id"]
+                run = wait_for(rid, timeout=420)
+                self.assertEqual(run["status"], "done", run.get("error"))
+                path = Path(TEMP.name) / "runs" / rid / "n0" / "video.mp4"
+                frames = subprocess.check_output(
+                    ["ffmpeg", "-v", "error", "-i", str(path), "-vf", "fps=4,scale=32:18",
+                     "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=20,
+                )
+                frame_size = 32 * 18 * 3
+                self.assertEqual(len(frames), frame_size * 4)
+                first, second = frames[:frame_size], frames[frame_size:2 * frame_size]
+                self.assertGreater(sum(abs(a - b) for a, b in zip(first, second)), 1000)
+                samples.append(first)
+        self.assertNotEqual(*samples)
+
     def test_connections(self):
         for k in [("brief","transcribe"),("output","file"),("unknown",)]:
             self.assertEqual(client.post("/api/runs",json={"workflow":wf(*k)}).status_code,422)
