@@ -25,6 +25,38 @@ def wait_for(run_id, states=("done","failed"), timeout=30):
     raise AssertionError('run did not reach expected state: '+str(data))
 
 class WorkflowTests(unittest.TestCase):
+    def test_cancel_stops_active_process(self):
+        import sys
+        from threading import Event
+        from unittest.mock import patch
+        from backend import main, processes
+
+        stopped = Event()
+        stop_process = processes.stop_process
+        marker = Path(TEMP.name) / "child-started"
+        script = "from pathlib import Path; import sys,time; Path(sys.argv[1]).touch(); time.sleep(20)"
+
+        def render(data, text, folder, run_id, node_id):
+            processes.run_command([sys.executable, "-c", script, str(marker)], folder, timeout=30)
+            self.fail("Anulowany proces zakończył się bez wyjątku")
+
+        def stop(process):
+            stop_process(process)
+            if process.poll() is not None:
+                stopped.set()
+
+        with patch.object(main, "render_video", side_effect=render), patch.object(processes, "stop_process", side_effect=stop):
+            rid = client.post("/api/runs", json={"workflow": wf("video", "output"), "mode": "execute"}).json()["id"]
+            deadline = time.monotonic() + 10
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists())
+            self.assertEqual(client.post(f"/api/runs/{rid}/cancel", json={}).status_code, 200)
+            self.assertTrue(stopped.wait(8))
+            state = wait_for(rid, ("cancelled",))
+            self.assertEqual(state["steps"]["n0"]["state"], "cancelled")
+            self.assertNotIn("n1", state["steps"])
+
     def test_archive(self):
         import io, zipfile
         from backend import main

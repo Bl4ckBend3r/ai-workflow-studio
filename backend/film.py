@@ -2,10 +2,10 @@
 import html
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Literal
+from backend.processes import check_cancelled, run_command
 
 
 class Film(BaseModel):
@@ -76,16 +76,16 @@ def render(data, folder: Path):
         raise ValueError("Dodaj HyperFrames do PATH i ustaw HYPERFRAMES_BROWSER_PATH na lokalny Chrome.")
     (folder/"index.html").write_text(composition(f),encoding="utf-8")
     args = [binary,"render",".","--fps",str(f.fps),"--workers","1","--output","video.mp4"]
-    result = subprocess.run(args,cwd=folder,env=dict(os.environ,HYPERFRAMES_NO_TELEMETRY="1",
-                            HYPERFRAMES_CHROME_SANDBOX="1"),shell=False,timeout=360,
-                            capture_output=True,encoding="utf-8",errors="replace")
-    if result.returncode:
-        raise RuntimeError((result.stdout+result.stderr)[-1500:])
+    run_command(args, folder, env=dict(os.environ, HYPERFRAMES_NO_TELEMETRY="1",
+                                      HYPERFRAMES_CHROME_SANDBOX="1"), timeout=360)
 
     if f.music or f.effects:
         soundtrack(folder/"sound.wav",f)
-        subprocess.run([shutil.which("ffmpeg"),"-v","error","-y","-i","video.mp4","-i","sound.wav",
-                        "-c:v","copy","-c:a","aac","mixed.mp4"],cwd=folder,check=True,timeout=60,shell=False)
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise ValueError("Dodaj FFmpeg do PATH")
+        run_command([ffmpeg,"-v","error","-y","-i","video.mp4","-i","sound.wav",
+                     "-c:v","copy","-c:a","aac","mixed.mp4"], folder, timeout=60)
         (folder/"mixed.mp4").replace(folder/"video.mp4")
 
 
@@ -97,6 +97,7 @@ def soundtrack(path, f):
     with wave.open(str(path),"wb") as out:
         out.setparams((1,2,rate,0,"NONE",""))
         for sec in range(f.duration):
+            check_cancelled()
             samples = array("h")
             for j in range(rate):
                 t = sec+j/rate

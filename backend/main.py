@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend import film, catalog
+from backend.processes import cancel_event, run_command
 import html
 import json
 import zipfile
@@ -215,6 +216,7 @@ def update_workflow(workflow_id: str, w: Workflow):
     return {"id": workflow_id, "name": w.name}
 
 RUNS: dict[str, dict] = {}
+WORKERS: dict[str, threading.Event] = {}
 LOCK = threading.RLock()
 
 
@@ -258,11 +260,7 @@ def public_run(run: dict):
 
 
 def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, timeout: int = 180):
-    # No shell interpolation; text is passed via stdin or a local text file.
-    result = subprocess.run(args, cwd=cwd, input=stdin, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, shell=False)
-    if result.returncode:
-        raise RuntimeError(f"Błąd programu {Path(args[0]).stem} ({result.returncode}). Sprawdź wersję i konfigurację.")
-    return result.stdout.strip()
+    return run_command(args, cwd, stdin=stdin, timeout=timeout)
 
 
 def run_agent(provider: str, prompt: str, folder: Path):
@@ -394,7 +392,13 @@ def montage(run,nid,inputs,previous):
 
 
 def advance(run_id: str):
-    with LOCK: run = RUNS[run_id]
+    with LOCK:
+        run = RUNS[run_id]
+        if run["status"] == "cancelled":
+            return
+        event = threading.Event()
+        WORKERS[run_id] = event
+    context = cancel_event.set(event)
     try:
         workflow = run["workflow"]
         nodes = {n["id"]:n for n in workflow["nodes"]}
@@ -412,6 +416,8 @@ def advance(run_id: str):
             parents = [run["steps"][e["source"]] for e in workflow["edges"] if e["target"]==nid]
             if any(p["state"]=="skipped" or p.get("result",{}).get("stop") for p in parents):
                 with LOCK:
+                    if event.is_set():
+                        return
                     run["steps"][nid]={"state":"skipped"}
                     run["position"]+=1
                     checkpoint(run)
@@ -508,6 +514,11 @@ def advance(run_id: str):
             if run["position"] < len(run["order"]): run["steps"][run["order"][run["position"]]] = {"state":"failed", "error":run["error"]}
 
             checkpoint(run)
+    finally:
+        cancel_event.reset(context)
+        with LOCK:
+            if WORKERS.get(run_id) is event:
+                del WORKERS[run_id]
 
 @app.post("/api/runs",status_code=202)
 def start_run(request: RunRequest):
@@ -535,6 +546,8 @@ def cancel(run_id: str):
         if not run or run["status"] not in ("waiting","running","queued"):
             raise HTTPException(409,"Brak aktywnego wykonania")
         run.update(status="cancelled",finished=time.time())
+        if run_id in WORKERS:
+            WORKERS[run_id].set()
         for step in run["steps"].values():
             if step["state"] in ("running","waiting"):
                 step["state"]="cancelled"

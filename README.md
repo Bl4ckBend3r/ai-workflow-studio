@@ -6,7 +6,7 @@ Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy mod
 
 - Dashboard zawiera licznik projektów, wykonań i plików oraz generator propozycji. Codex lub Claude Code otrzymuje opis dopiero po potwierdzeniu kosztów. Generator obsługuje liniowe propozycje, wyświetla kolejność, parametry i narzędzia. Wynik otwiera się w edytorze. Bez odpowiedzi agenta nie ma propozycji.
 - Projekty obsługują SQLite, import i eksport JSON. Edytor React Flow sprawdza cykle, połączenia i typy bloków. Symulacja nie wywołuje narzędzi.
-- Historia przechowuje migawki, dziennik stanów, decyzje i wyniki pośrednie. Panel odświeża się co 1,5 s. Anulowanie zatrzymuje dalsze kroki. Aktywny proces może dokończyć pracę. Wznowienie korzysta z ostatnich zapisanych wyników lokalnych. Po restarcie przerwany proces ma status błędu, oczekujące decyzje pozostają w Historii, zgoda na zewnętrzne AI wygasa.
+- Historia przechowuje migawki, dziennik stanów, decyzje i wyniki pośrednie. Panel odświeża się co 1,5 s. Anulowanie zatrzymuje dalsze kroki i uruchamia zakończenie aktywnego procesu adaptera. Wznowienie korzysta z ostatnich zapisanych wyników lokalnych. Po restarcie przerwany proces ma status błędu, oczekujące decyzje pozostają w Historii, zgoda na zewnętrzne AI wygasa.
 - Rezultaty pokazują także częściowe wyniki wykonań. Dostępne są TXT, WAV, PNG i MP4, pobranie pojedynczych plików, ZIP wszystkich wyników oraz ZIP wykonania z workflow.json i źródłami HyperFrames. Archiwum nie zawiera środowiska uruchomieniowego. Stare foldery MP4 z 0.1 bez zapisanych wykonań nie są indeksowane.
 - Ustawienia pozwalają wybrać widok startowy w bieżącej przeglądarce.
 
