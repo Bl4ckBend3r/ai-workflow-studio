@@ -1,0 +1,264 @@
+"""Local-only API, workflow validation and a deliberately small execution engine."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+import uuid
+from collections import deque
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
+DATA.mkdir(parents=True, exist_ok=True)
+DB = DATA / "studio.sqlite"
+KINDS = {"brief", "agent", "approval", "video", "output"}
+PROVIDERS = {"manual", "claude", "codex"}
+TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
+ID = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+
+app = FastAPI(title="AI Workflow Studio", version="0.1.0")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+@app.middleware("http")
+async def local_writes(request: Request, call_next):
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        if origin and origin not in {"http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"}:
+            return JSONResponse({"detail": "Only local origins are allowed"}, status_code=403)
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            return JSONResponse({"detail": "JSON required"}, status_code=415)
+    return await call_next(request)
+
+class Workflow(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    nodes: list[dict] = Field(max_length=100)
+    edges: list[dict] = Field(max_length=300)
+
+class RunRequest(BaseModel):
+    workflow: Workflow
+    mode: Literal["preview", "execute"] = "preview"
+    allow_external_ai: bool = False
+
+class Decision(BaseModel):
+    approve: bool
+
+
+def init_db():
+    with sqlite3.connect(DB) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL)")
+
+init_db()
+
+
+def validate(w: Workflow) -> list[str]:
+    ids = set()
+    for node in w.nodes:
+        nid = node.get("id", "")
+        data = node.get("data")
+        if not isinstance(nid, str) or not ID.fullmatch(nid) or nid in ids or not isinstance(data, dict):
+            raise ValueError("Invalid or duplicated node ID/data")
+        if data.get("kind") not in KINDS:
+            raise ValueError("Unknown node type")
+        if data.get("kind") == "agent" and data.get("provider", "manual") not in PROVIDERS:
+            raise ValueError("Unknown AI provider")
+        if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 12000:
+            raise ValueError("Invalid node text (max 12000 characters)")
+        ids.add(nid)
+    if not ids:
+        raise ValueError("Add at least one node")
+    adjacency = {x: [] for x in ids}
+    indegree = {x: 0 for x in ids}
+    seen_edges = set()
+    for e in w.edges:
+        a, b = e.get("source"), e.get("target")
+        if not isinstance(a, str) or not isinstance(b, str) or a not in ids or b not in ids or a == b or (a, b) in seen_edges:
+            raise ValueError("Invalid or duplicate connection")
+        seen_edges.add((a, b)); adjacency[a].append(b); indegree[b] += 1
+    queue = deque(n["id"] for n in w.nodes if indegree[n["id"]] == 0)
+    order = []
+    while queue:
+        a = queue.popleft(); order.append(a)
+        for b in adjacency[a]:
+            indegree[b] -= 1
+            if not indegree[b]: queue.append(b)
+    if len(order) != len(ids):
+        raise ValueError("Workflow contains a cycle")
+    return order
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "version": "0.1.0"}
+
+@app.get("/api/tools")
+def tools():
+    return [{"name": name, "installed": bool(shutil.which(name)), "source": url} for name, url in TOOLS.items()]
+
+@app.get("/api/workflows")
+def list_workflows():
+    with sqlite3.connect(DB) as db:
+        rows = db.execute("SELECT id,name,data,updated FROM workflows ORDER BY updated DESC").fetchall()
+    return [{"id": i, "name": name, "workflow": json.loads(data), "updated": updated} for i, name, data, updated in rows]
+
+@app.post("/api/workflows", status_code=201)
+def save_workflow(w: Workflow):
+    try: validate(w)
+    except ValueError as e: raise HTTPException(422, str(e)) from e
+    i = uuid.uuid4().hex
+    with sqlite3.connect(DB) as db:
+        db.execute("INSERT INTO workflows VALUES (?,?,?,?)", (i, w.name, w.model_dump_json(), time.time()))
+    return {"id": i, "name": w.name}
+
+@app.put("/api/workflows/{workflow_id}")
+def update_workflow(workflow_id: str, w: Workflow):
+    try: validate(w)
+    except ValueError as e: raise HTTPException(422, str(e)) from e
+    with sqlite3.connect(DB) as db:
+        cursor = db.execute("UPDATE workflows SET name=?,data=?,updated=? WHERE id=?", (w.name, w.model_dump_json(), time.time(), workflow_id))
+        if not cursor.rowcount: raise HTTPException(404, "Workflow not found")
+    return {"id": workflow_id, "name": w.name}
+
+RUNS: dict[str, dict] = {}
+LOCK = threading.RLock()
+
+
+def public_run(run: dict):
+    return json.loads(json.dumps({k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai"}}))
+
+
+def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, timeout: int = 180):
+    # No shell interpolation; text is passed via stdin or a local text file.
+    result = subprocess.run(args, cwd=cwd, input=stdin, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, shell=False)
+    if result.returncode:
+        raise RuntimeError(f"Process returned {result.returncode}: {result.stderr[-1800:]}")
+    return result.stdout.strip()
+
+
+def run_agent(provider: str, prompt: str, folder: Path):
+    if provider == "manual": return {"text": prompt, "note": "Manual prompt prepared; no external model called."}
+    binary = shutil.which(provider)
+    if not binary: raise RuntimeError(f"{provider} CLI not found; configure it first")
+    if provider == "claude":
+        args = [binary, "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan", "--permission-prompts", "none", "Prepare a text-only response to the provided brief."]
+    else:
+        args = [binary, "exec", "--sandbox", "read-only", "--ask-for-approval", "never", "--skip-git-repo-check", "-"]
+    result = subprocess_checked(args, folder, stdin=prompt, timeout=180)
+    if not result: raise RuntimeError("Agent returned no text")
+    return {"text": result[:16000], "note": f"Response from {provider} (planning only)"}
+
+
+def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str):
+    """Produce a basic animated title card, not generative AI footage."""
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe: raise RuntimeError("FFmpeg and FFprobe are required")
+    duration = int(data.get("duration", 5))
+    if not 1 <= duration <= 30: raise ValueError("Duration must be between 1 and 30 seconds")
+    size = {"9:16": (720,1280), "16:9": (1280,720), "1:1": (720,720)}.get(data.get("format", "9:16"))
+    if not size: raise ValueError("Unsupported video format")
+    style = data.get("animation", "slide")
+    if style not in {"slide", "fade", "static"}: raise ValueError("Unsupported title animation")
+    caption = (data.get("text", "").strip() or text.strip() or "AI Workflow Studio")[:70].replace("\n", " ")
+    (folder / "caption.txt").write_text(caption, encoding="utf-8")
+    width,height = size
+    fontsize = max(24, min(58, int(width / max(10, len(caption)) * 1.65)))
+    x = "(w-tw)/2" if style != "slide" else "(w-tw)/2-(1-min(t/0.8\\,1))*w"
+    alpha = ":alpha='min(1\\,t/0.8)'" if style == "fade" else ""
+    draw = f"drawtext=textfile=caption.txt:expansion=none:fontcolor=white:fontsize={fontsize}:x='{x}':y='(h-th)/2'{alpha}"
+    output = folder / "video.mp4"
+    subprocess_checked([ffmpeg,"-hide_banner","-loglevel","error","-y","-f","lavfi","-i",f"color=c=0x16243c:s={width}x{height}:r=30:d={duration}","-vf",draw,"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",str(output)], folder, timeout=180)
+    probed = json.loads(subprocess_checked([ffprobe,"-v","error","-show_entries","stream=codec_name,width,height,r_frame_rate:format=duration","-of","json",str(output)],folder,timeout=30))
+    return {"text":caption,"note":"Animated title card rendered locally", "artifact": f"/api/runs/{run_id}/artifacts/{node_id}","metadata":probed}
+
+
+def advance(run_id: str):
+    with LOCK: run = RUNS[run_id]
+    try:
+        workflow = run["workflow"]
+        nodes = {n["id"]:n for n in workflow["nodes"]}
+        while run["position"] < len(run["order"]):
+            nid = run["order"][run["position"]]
+            data = nodes[nid]["data"]; kind = data["kind"]
+            with LOCK: run["steps"][nid] = {"state":"running"}; run["status"] = "running"
+            incoming = [run["steps"][e["source"]].get("result",{}).get("text","") for e in workflow["edges"] if e["target"] == nid]
+            previous = "\n".join(v for v in incoming if v)
+            if run["mode"] == "preview":
+                result = {"text": data.get("text", "") or previous, "note": f"Simulation: {kind}; no tools, network or video render used."}
+            elif kind == "brief": result = {"text":data.get("text", "")}
+            elif kind == "approval":
+                with LOCK:
+                    run["steps"][nid] = {"state":"waiting", "result":{"text":previous, "note":"Waiting for explicit approval"}}
+                    run["status"] = "waiting"; run["waiting_node"] = nid
+                return
+            elif kind == "agent":
+                provider = data.get("provider", "manual")
+                prompt = (data.get("text", "") + "\n\nContext:\n" + previous)[:24000]
+                if provider != "manual" and not run["allow_external_ai"]: raise RuntimeError("External AI not authorized; use manual or explicitly enable it before running")
+                folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
+                result = run_agent(provider,prompt,folder)
+            elif kind == "video":
+                folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
+                result = render_video(data,previous,folder,run_id,nid)
+            else: result = {"text":previous,"note":"Workflow output collected"}
+            with LOCK:
+                run["steps"][nid] = {"state":"done", "result":result}; run["position"] += 1
+        with LOCK: run["status"] = "done"; run["finished"] = time.time()
+    except Exception as e:
+        with LOCK:
+            run["status"] = "failed"; run["error"] = str(e)[:2500]
+            if run["position"] < len(run["order"]): run["steps"][run["order"][run["position"]]] = {"state":"failed", "error":run["error"]}
+
+@app.post("/api/runs",status_code=202)
+def start_run(request: RunRequest):
+    try: order = validate(request.workflow)
+    except ValueError as e: raise HTTPException(422,str(e)) from e
+    i = uuid.uuid4().hex
+    run = {"id":i,"mode":request.mode,"status":"queued","workflow":request.workflow.model_dump(),"order":order,"position":0,"allow_external_ai":request.allow_external_ai,"steps":{},"started":time.time()}
+    with LOCK:
+        if sum(r["status"] in {"queued","running","waiting"} for r in RUNS.values()) >= 8: raise HTTPException(429,"Too many active runs")
+        RUNS[i] = run
+    threading.Thread(target=advance,args=(i,),daemon=True).start()
+    return {"id":i}
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str):
+    with LOCK:
+        if run_id not in RUNS: raise HTTPException(404,"Run not found (history is session-local)")
+        return public_run(RUNS[run_id])
+
+@app.post("/api/runs/{run_id}/decision")
+def decide(run_id: str, decision: Decision):
+    with LOCK:
+        run = RUNS.get(run_id)
+        if not run: raise HTTPException(404,"Run not found")
+        if run["status"] != "waiting": raise HTTPException(409,"Run is not waiting")
+        if not decision.approve:
+            run["status"] = "rejected"; return {"status":"rejected"}
+        run["steps"][run.pop("waiting_node")]["state"] = "done"
+        run["position"] += 1; run["status"] = "queued"
+    threading.Thread(target=advance,args=(run_id,),daemon=True).start()
+    return {"status":"queued"}
+
+@app.get("/api/runs/{run_id}/artifacts/{node_id}")
+def artifact(run_id: str, node_id: str):
+    if not ID.fullmatch(run_id) or not ID.fullmatch(node_id): raise HTTPException(404)
+    with LOCK:
+        if run_id not in RUNS or RUNS[run_id]["steps"].get(node_id,{}).get("state") != "done": raise HTTPException(404)
+    path = DATA / "runs" / run_id / node_id / "video.mp4"
+    if not path.is_file(): raise HTTPException(404)
+    return FileResponse(path,media_type="video/mp4",filename="workflow-video.mp4",content_disposition_type="inline")
+
+DIST = ROOT / "frontend" / "dist"
+if DIST.is_dir():
+    app.mount("/",StaticFiles(directory=DIST,html=True),name="frontend")

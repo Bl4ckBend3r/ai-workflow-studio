@@ -1,0 +1,34 @@
+# Architecture and roadmap
+
+## 0.1.0: local vertical slice
+
+```
+React Flow editor  <->  FastAPI (127.0.0.1)
+                          |-- SQLite workflow repository
+                          |-- DAG validation / scheduler
+                          |-- explicit approval gate
+                          |-- provider adapters (manual, Claude, Codex)
+                          |-- FFmpeg deterministic title card
+                          `-- local artifact directory
+```
+
+`Workflow`: `{name,nodes,edges}`. Node identity is a bounded string; `data.kind` identifies the executable behavior. Edges define dependencies and upstream text flows to downstream nodes. Graphs must be acyclic. Graph execution is serial in topological order in the MVP. Independent branches are not yet run concurrently. Preview mode never invokes subprocesses. Run state is session-local; persisted workflows are separate. UI/file rendering is statically served by the backend after a frontend build, or Vite proxies `/api` during development.
+
+## Roadmap
+
+1. **Foundation**: graph editor, JSON schema, validators, persistence, execution status, manual gate, real local test card. Implemented in MVP.
+2. **Durable execution**: store runs/events, structured typed ports and artifacts, retry, timeout/cancel controls, pause/resume after restart, recoverable failure, log redaction.
+3. **Tool catalog**: vetted dependency manifests with exact source URLs/versions/checksums/licenses, platform checks, preview install plan and user approval, downloads, verified extraction and isolated runtimes. No arbitrary commands from models. Report current vs required versions, disk size and status; support rollback.
+4. **Provider layer**: rigorous capability boundaries; CLI adapters for Claude/Codex, local LLM via compatible endpoints, optional Gemini and other API/MCP adapters. Separate session/auth, cost policy, explicit network consent and non-interactive approval handling. Support only documented integrations; web chat account subscriptions are not interchangeable with API access.
+5. **Video production**: brief and style-selection wizard, editable storyboard, scene templates, deterministic versioned outputs, Remotion/HyperFrames adapters with preview, ComfyUI local inference for 2D and photorealistic video, subtitle/TTS/music adapters, FFmpeg assembly and ffprobe QA. Model download requires license/size approval. No claims of native 3D or photorealism until tested.
+6. **Packaged Windows app**: desktop shell (Tauri candidate), signed builds, scoped per-user data, secure secret storage, optional plugin registry and public contribution process.
+7. **Additional modules**: data analysis, reports, presentations and coding workflows, without changing core graph/execution interfaces.
+
+## Open decisions
+- Exact plugin manifest format and verification policy.
+- Real-time execution events (SSE vs WebSocket), persistent log model, cancellation semantics.
+- Local inference engine selection and capabilities by GPU/OS. Use measured compatibility and avoid auto-install until confirmed.
+- Packaging choice and license for the repository (owner decision). No license file is added yet.
+
+## Threat model
+MVP is for a trusted local user on a single machine. Public deployment is unsupported. Treat prompt text, imported graphs, agent replies and model manifests as untrusted; do not evaluate them as code. Default to local/offline operation, approved sources, smallest permissions, and deterministic adapters. Provider CLI availability is not proof of auth or security isolation. External AI calls can incur plan usage and transfer submitted prompt data.

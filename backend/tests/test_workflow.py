@@ -1,0 +1,60 @@
+import os
+import tempfile
+import time
+import shutil
+import unittest
+from pathlib import Path
+
+TEMP = tempfile.TemporaryDirectory()
+os.environ['STUDIO_DATA_DIR'] = TEMP.name
+from fastapi.testclient import TestClient
+from backend.main import app
+
+client = TestClient(app)
+
+def wf(*kinds):
+    nodes = [{"id":f"n{i}","position":{"x":i*250,"y":0},"data":{"kind":k,"label":k,"text":"AI Studio" if k=="brief" else "", **({"duration":1,"format":"16:9","animation":"slide","text":"Test animacji"} if k=="video" else {})}} for i,k in enumerate(kinds)]
+    return {"name":"test","nodes":nodes,"edges":[{"id":str(i),"source":f"n{i}","target":f"n{i+1}"} for i in range(len(nodes)-1)]}
+
+def wait_for(run_id, states=("done","failed"), timeout=30):
+    end=time.time()+timeout
+    while time.time()<end:
+        data=client.get('/api/runs/'+run_id).json()
+        if data['status'] in states:return data
+        time.sleep(.1)
+    raise AssertionError('run did not reach expected state: '+str(data))
+
+class WorkflowTests(unittest.TestCase):
+    def test_persistence(self):
+        data=wf('brief','output')
+        r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)
+        id=r.json()['id']; data['name']='updated'
+        self.assertEqual(client.put('/api/workflows/'+id,json=data).status_code,200)
+        self.assertTrue(any(x['id']==id and x['name']=='updated' for x in client.get('/api/workflows').json()))
+    def test_cycle(self):
+        data=wf('brief','output'); data['edges'].append({'source':'n1','target':'n0'})
+        self.assertEqual(client.post('/api/runs',json={'workflow':data}).status_code,422)
+    def test_preview_no_render(self):
+        r=client.post('/api/runs',json={'workflow':wf('brief','video','output'),'mode':'preview'})
+        result=wait_for(r.json()['id']); self.assertEqual(result['status'],'done'); self.assertNotIn('artifact',result['steps']['n1']['result'])
+    def test_approval_and_rejection(self):
+        r=client.post('/api/runs',json={'workflow':wf('brief','approval','output'),'mode':'execute'})
+        id=r.json()['id']; result=wait_for(id,('waiting',)); self.assertNotIn('n2',result['steps'])
+        self.assertEqual(client.post(f'/api/runs/{id}/decision',json={'approve':False}).status_code,200)
+        self.assertEqual(client.get('/api/runs/'+id).json()['status'],'rejected')
+    def test_agent_denied(self):
+        data=wf('brief','agent');data['nodes'][1]['data']['provider']='claude'
+        r=client.post('/api/runs',json={'workflow':data,'mode':'execute'})
+        result=wait_for(r.json()['id']);self.assertEqual(result['status'],'failed');self.assertIn('not authorized',result['error'])
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg unavailable')
+    def test_real_render_after_approval(self):
+        r=client.post('/api/runs',json={'workflow':wf('brief','approval','video','output'),'mode':'execute'})
+        id=r.json()['id'];wait_for(id,('waiting',));client.post(f'/api/runs/{id}/decision',json={'approve':True})
+        result=wait_for(id);self.assertEqual(result['status'],'done',result)
+        video=result['steps']['n2']['result']; self.assertEqual(video['metadata']['streams'][0]['width'],1280)
+        self.assertGreater(len(client.get(video['artifact']).content),1024)
+    def test_untrusted_origin(self):
+        r=client.post('/api/workflows',json=wf('brief'),headers={'Origin':'https://example.com'})
+        self.assertEqual(r.status_code,403)
+
+if __name__=='__main__':unittest.main()
