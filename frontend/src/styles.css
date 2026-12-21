@@ -4,3 +4,13 @@
 .files :is(video,audio,img,iframe){width:100%;max-height:300px;margin-bottom:16px}
 .files pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto}
 .files p{color:#a7b3ca;font-size:12px}
+
+.wizard{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:36px;max-width:1080px;line-height:1.55}
+.wizard label{display:block;color:#bbc6dc;margin-bottom:12px}
+.film{margin:0;padding:0;min-width:0;border:0}
+.film input[type=checkbox]{width:auto;accent-color:#9981ff}
+.sample{background:radial-gradient(circle at 90% 50%,transparent 23%,#ffffff18 23% 34%,transparent 34%),#111639;padding:12% 8%;border-radius:16px;overflow-wrap:anywhere}
+.sample small{color:#75efcf;letter-spacing:3px}
+.sample.dawn{background-color:#953354}
+.topbar nav{overflow-x:auto;white-space:nowrap;min-width:0}
+.topbar nav button{padding:9px}

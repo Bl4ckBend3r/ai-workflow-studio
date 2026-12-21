@@ -37,3 +37,8 @@ MVP is for a trusted local user on a single machine. Public deployment is unsupp
 Single worker. SQLite snapshots after each transition restore runs without external consent.
 Only registered execution files are downloadable. Project archives include allowlisted graph fields and text sources.
 Secret detection is heuristic. Keep sensitive content out of prompts and media.
+
+## Film
+HyperFrames 0.10.51 runs a fixed HTML timeline with escaped scene titles, one worker and required Chrome sandbox.
+Set HYPERFRAMES_BROWSER_PATH to a local Chrome executable. Set TEST_HF=1 to run the optional two-scene test.
+FFmpeg mixes optional generated PCM audio. FFprobe records output streams.

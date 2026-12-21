@@ -1,6 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
+from backend import film
 import json
 import zipfile
 import tempfile
@@ -9,6 +10,7 @@ import os
 import re
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 import threading
 import time
@@ -30,6 +32,7 @@ DB = DATA / "studio.sqlite"
 KINDS = {"brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
+TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
 ID = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 
 app = FastAPI(title="AI Workflow Studio", version="0.1.0")
@@ -39,7 +42,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 async def local_writes(request: Request, call_next):
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         origin = request.headers.get("origin")
-        if origin and origin not in {"http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"}:
+        if origin and origin != str(request.base_url).rstrip("/") and origin not in {"http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"}:
             return JSONResponse({"detail": "Only local origins are allowed"}, status_code=403)
         if not request.headers.get("content-type", "").startswith("application/json"):
             return JSONResponse({"detail": "JSON required"}, status_code=415)
@@ -60,7 +63,7 @@ class Decision(BaseModel):
 
 
 def init_db():
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL)")
 
         db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)")
@@ -113,7 +116,7 @@ def tools():
 
 @app.get("/api/workflows")
 def list_workflows():
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         rows = db.execute("SELECT id,name,data,updated FROM workflows ORDER BY updated DESC").fetchall()
     return [{"id": i, "name": name, "workflow": json.loads(data), "updated": updated} for i, name, data, updated in rows]
 
@@ -122,7 +125,7 @@ def save_workflow(w: Workflow):
     try: validate(w)
     except ValueError as e: raise HTTPException(422, str(e)) from e
     i = uuid.uuid4().hex
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         db.execute("INSERT INTO workflows VALUES (?,?,?,?)", (i, w.name, w.model_dump_json(), time.time()))
     return {"id": i, "name": w.name}
 
@@ -130,7 +133,7 @@ def save_workflow(w: Workflow):
 def update_workflow(workflow_id: str, w: Workflow):
     try: validate(w)
     except ValueError as e: raise HTTPException(422, str(e)) from e
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         cursor = db.execute("UPDATE workflows SET name=?,data=?,updated=? WHERE id=?", (w.name, w.model_dump_json(), time.time(), workflow_id))
         if not cursor.rowcount: raise HTTPException(404, "Workflow not found")
     return {"id": workflow_id, "name": w.name}
@@ -141,12 +144,12 @@ LOCK = threading.RLock()
 
 def checkpoint(run):
     snapshot = {k:v for k,v in run.items() if k != "allow_external_ai"}
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         db.execute("INSERT OR REPLACE INTO runs VALUES (?,?)", (run["id"], json.dumps(snapshot)))
 
 
 def restore():
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         rows = db.execute("SELECT snapshot FROM runs").fetchall()
     for row, in rows:
         run = json.loads(row)
@@ -196,6 +199,12 @@ def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str)
     """Produce a basic animated title card, not generative AI footage."""
     ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
     if not ffmpeg or not ffprobe: raise RuntimeError("FFmpeg and FFprobe are required")
+    if data.get("engine")=="hyperframes":
+        film.render(data,folder)
+        meta=json.loads(subprocess_checked([ffprobe,"-v","error","-show_entries",
+             "stream=codec_name,width,height,r_frame_rate:format=duration","-of","json","video.mp4"],folder,timeout=30))
+        return dict(text=data["text"],note="Render HyperFrames",metadata=meta,
+                    artifact=f"/api/runs/{run_id}/artifacts/{node_id}",source="index.html")
     duration = int(data.get("duration", 5))
     if not 1 <= duration <= 30: raise ValueError("Duration must be between 1 and 30 seconds")
     size = {"9:16": (720,1280), "16:9": (1280,720), "1:1": (720,720)}.get(data.get("format", "9:16"))
@@ -355,6 +364,14 @@ def archive(run_id: str | None = None, project: bool = False):
                         if path.suffix==".txt" and SENSITIVE.search(path.read_text(encoding="utf-8")):
                             raise HTTPException(409,"Sprawdź dane poufne")
                         z.write(path,prefix+nid+"/"+path.name)
+                        if project and result.get("source")=="index.html":
+                            source=path.with_name("index.html")
+                            if source.resolve()!=source or SENSITIVE.search(source.read_text(encoding="utf-8")):
+                                raise HTTPException(409,"Nie można wyeksportować źródła")
+                            z.write(source,prefix+nid+"/index.html")
+                            audio=path.with_name("sound.wav")
+                            if audio.is_file() and audio.resolve()==audio:
+                                z.write(audio,prefix+nid+"/sound.wav")
         return FileResponse(target,filename="studio.zip",media_type="application/zip",
                             background=BackgroundTask(target.unlink))
     except Exception:

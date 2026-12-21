@@ -45,6 +45,30 @@ class WorkflowTests(unittest.TestCase):
         wait_for(rid)
         self.assertEqual(client.get("/api/archive?run_id="+rid).status_code,409)
 
+    def test_composition(self):
+        from backend.film import Film,composition
+        self.assertIn("&lt;script&gt;",composition(Film(text="<script>",duration=1,scenes=1)))
+        with self.assertRaises(ValueError):
+            composition(Film(text="a",duration=1,scenes=2))
+
+    @unittest.skipUnless(os.getenv("TEST_HF")=="1","Opt-in HyperFrames")
+    def test_film(self):
+        import subprocess
+        data=wf("video")
+        data["nodes"][0]["data"].update(engine="hyperframes",text="A\nB",scenes=2,duration=2,
+                                      animation="Motion Graphics",fps=24,music=True,effects=True)
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        run=wait_for(rid,timeout=420)
+        self.assertEqual(run["status"],"done",run.get("error"))
+        result=run["steps"]["n0"]["result"]
+        self.assertEqual([x["codec_name"] for x in result["metadata"]["streams"]],["h264","aac"])
+        path=Path(TEMP.name)/"runs"/rid/"n0"/"video.mp4"
+        frames=subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-vf","fps=1,scale=1:1",
+            "-pix_fmt","rgb24","-f","rawvideo","-"],timeout=20)
+        self.assertEqual(len(frames),6)
+        self.assertGreater(abs(frames[1]-frames[4]),20)
+        self.assertIn(b"index.html",client.get("/api/archive?project=true&run_id="+rid).content)
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)
