@@ -1,6 +1,6 @@
 # Architecture and roadmap
 
-## 0.1.0: local vertical slice
+## Historical 0.1.0 implementation
 
 ```
 React Flow editor  <->  FastAPI (127.0.0.1)
@@ -47,3 +47,10 @@ FFmpeg mixes optional generated PCM audio. FFprobe records output streams.
 The UI polls snapshots. Cancel suppresses subsequent steps after an in-flight call returns.
 Retries reuse local completed steps. External agents require a new run. Conditions skip dependent branches on mismatch.
 File input embeds UTF-8 text. Media transcription accepts a direct video or audio predecessor.
+
+## 0.2 proposals and dependency catalog
+POST /api/propose requires explicit consent. The agent returns sequential data only. The server constructs graph IDs,
+edges and settings, enforces an approval before media, then revalidates the DAG. No model-supplied executable paths.
+Adapter reports describe detection and missing requirements separately from authentication. Read-only inventory never
+returns MCP arguments or environment values. POST /api/package accepts only consent. The pinned tarball is verified
+before atomic staging. No extraction, package scripts or automatic installation.

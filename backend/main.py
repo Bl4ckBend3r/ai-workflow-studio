@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import film
+from backend import film, catalog
 import json
 import zipfile
 import tempfile
@@ -33,9 +33,12 @@ KINDS = {"file","image","audio","edit","condition","export","transcribe","brief"
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
+TOOLS.update(whisper="https://github.com/openai/whisper",blender="https://www.blender.org/download/",
+             gemini="https://github.com/google-gemini/gemini-cli",remotion="https://www.remotion.dev/",
+             **{"mcp-video":"https://modelcontextprotocol.io/"})
 ID = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 
-app = FastAPI(title="AI Workflow Studio", version="0.1.0")
+app = FastAPI(title="AI Workflow Studio", version="0.2.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 @app.middleware("http")
@@ -121,11 +124,50 @@ def validate(w: Workflow) -> list[str]:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "0.1.0"}
+    return {"status": "ok", "version": "0.2.0"}
 
 @app.get("/api/tools")
 def tools():
-    return [{"name": name, "installed": bool(shutil.which(name)), "source": url} for name, url in TOOLS.items()]
+    return catalog.catalog(TOOLS)
+
+
+@app.get("/api/system")
+def system():
+    return catalog.inventory()
+
+
+@app.post("/api/versions")
+def versions(consent: Decision):
+    if not consent.approve:
+        raise HTTPException(403,"Wymagana zgoda")
+    return catalog.versions()
+
+
+download={"status":"idle","bytes":0}
+
+
+@app.get("/api/package")
+def progress():
+    return download.copy()
+
+
+@app.post("/api/package")
+def package(consent: Decision):
+    if not consent.approve:
+        raise HTTPException(403,"Wymagana zgoda")
+    with LOCK:
+        if download["status"]=="running":
+            raise HTTPException(409,"Pobieranie w toku")
+        download.update(status="running",bytes=0,error=None)
+
+    def transfer():
+        try:
+            catalog.stage(DATA,download)
+            download.update(status="verified")
+        except Exception as exc:
+            download.update(status="failed",error=str(exc)[:300])
+    threading.Thread(target=transfer,daemon=True).start()
+    return progress()
 
 @app.get("/api/workflows")
 def list_workflows():
@@ -195,7 +237,7 @@ def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, tim
     # No shell interpolation; text is passed via stdin or a local text file.
     result = subprocess.run(args, cwd=cwd, input=stdin, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, shell=False)
     if result.returncode:
-        raise RuntimeError(f"Process returned {result.returncode}: {result.stderr[-1800:]}")
+        raise RuntimeError(f"Błąd programu {Path(args[0]).stem} ({result.returncode}). Sprawdź wersję i konfigurację.")
     return result.stdout.strip()
 
 
@@ -204,12 +246,70 @@ def run_agent(provider: str, prompt: str, folder: Path):
     binary = shutil.which(provider)
     if not binary: raise RuntimeError(f"{provider} CLI not found; configure it first")
     if provider == "claude":
-        args = [binary, "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan", "--permission-prompts", "none", "Prepare a text-only response to the provided brief."]
+        args = [binary, "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan"]
     else:
-        args = [binary, "exec", "--sandbox", "read-only", "--ask-for-approval", "never", "--skip-git-repo-check", "-"]
+        args = [binary, "--ask-for-approval", "never", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"]
     result = subprocess_checked(args, folder, stdin=prompt, timeout=180)
     if not result: raise RuntimeError("Agent returned no text")
     return {"text": result[:16000], "note": f"Response from {provider} (planning only)"}
+
+
+class Proposal(BaseModel):
+    provider: Literal["claude","codex"]
+    brief: str = Field(min_length=1,max_length=4000)
+    consent: Literal[True,False] = False
+
+
+@app.post("/api/propose")
+def propose(request: Proposal):
+    if not request.consent:
+        raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
+    prompt = """Return only JSON without markdown. Design a complete Polish workflow for the following user brief.
+Schema {"name":"...", "steps":[{"kind":"brief","text":"..."},{"kind":"approval"},{"kind":"output"}]}.
+Order is sequential. Allowed steps: brief, edit (append text), image (PNG slide), audio (4s tone),
+approval, video (HyperFrames), output (TXT). Provide Polish labels. Start with brief, end output.
+Place approval before media. Video requires text with one nonempty line per scene (max 90 chars),
+scenes 1..12, duration in whole seconds >= scenes <=60, format 9:16 or 16:9, fps 24 or 30,
+animation Typografia or 2D or Motion Graphics. Use only text and parameters, no code or URLs.
+User brief follows.\n"""
+    try:
+        with tempfile.TemporaryDirectory(dir=DATA) as folder:
+            answer=run_agent(request.provider,prompt+request.brief,Path(folder))
+        return proposal_graph(json.loads(answer["text"]))
+    except (ValueError,TypeError,KeyError,AttributeError) as exc:
+        raise HTTPException(422,"Agent zwrócił nieprawidłowy plan. Doprecyzuj opis i spróbuj ponownie.") from exc
+    except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+        raise HTTPException(502,"Sprawdź instalację i logowanie CLI agenta.") from exc
+
+
+def proposal_graph(plan):
+    steps=plan["steps"]
+    if not isinstance(steps,list) or not 2<=len(steps)<=20 or steps[0]["kind"]!="brief" or steps[-1]["kind"]!="output":
+        raise ValueError()
+    nodes,edges=[],[]
+    allowed={"brief":"Dane wejściowe","edit":"Montaż","image":"Plansza PNG","audio":"Melodia WAV",
+             "video":"Film MP4","output":"Tekst TXT","approval":"Akceptacja"}
+    tools=set()
+    approved=False
+    for i,step in enumerate(steps):
+        kind=step["kind"]
+        label=allowed[kind]
+        if kind=="approval":
+            approved=True
+        if kind in {"image","video","audio"} and not approved:
+            raise ValueError()
+        data=dict(kind=kind,label=label,text=step.get("text",""))
+        if kind=="video":
+            data.update(film.Film.model_validate(step).model_dump(),engine="hyperframes")
+            tools.update(["hyperframes","node","ffmpeg","ffprobe","Chrome"])
+        if kind=="image":
+            tools.add("ffmpeg")
+        nodes.append(dict(id=f"p{i}",position=dict(x=i*270,y=50),data=data))
+        if i:
+            edges.append(dict(source=f"p{i-1}",target=f"p{i}"))
+    w=Workflow(name=plan["name"],nodes=nodes,edges=edges)
+    validate(w)
+    return dict(name=w.name,workflow=w.model_dump(),tools=sorted(tools),models=[])
 
 
 def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str):

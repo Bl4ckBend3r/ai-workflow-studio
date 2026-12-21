@@ -102,6 +102,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(r["status"],"done",r.get("error"))
         self.assertIn(b"PNG",client.get(r["steps"]["n1"]["result"]["url"]).content[:8])
 
+    def test_plan_and_catalog(self):
+        from backend.main import proposal_graph
+        from backend.catalog import verify
+        for url in ("versions","package"):
+            self.assertEqual(client.post("/api/"+url,json={"approve":False}).status_code,403)
+        self.assertEqual(client.post("/api/propose",json={"brief":"Film","provider":"codex"}).status_code,403)
+        graph={"name":"Test","steps":[{"kind":"brief"},{"kind":"approval"},
+                {"kind":"video","text":"Test","duration":2,"scenes":1,"command":"bad"},{"kind":"output"}]}
+        plan=proposal_graph(graph)
+        self.assertNotIn("command",str(plan))
+        self.assertIn("hyperframes",plan["tools"])
+        graph["steps"][1]["kind"]="shell"
+        with self.assertRaises(KeyError):
+            proposal_graph(graph)
+        with self.assertRaises(ValueError):
+            verify(Path(__file__))
+        self.assertIn("cpu",client.get("/api/system").json())
+        self.assertTrue(all("missing" in t for t in client.get("/api/tools").json()))
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)
