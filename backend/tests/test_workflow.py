@@ -25,6 +25,26 @@ def wait_for(run_id, states=("done","failed"), timeout=30):
     raise AssertionError('run did not reach expected state: '+str(data))
 
 class WorkflowTests(unittest.TestCase):
+    def test_archive(self):
+        import io, zipfile
+        from backend import main
+        data=wf("brief","output")
+        data["nodes"][0]["data"]["apiKey"]="forbidden"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        wait_for(rid)
+        main.RUNS.pop(rid)
+        main.restore()
+        url=client.get("/api/runs/"+rid).json()["steps"]["n1"]["result"]["url"]
+        self.assertEqual(client.get(url).text,"AI Studio")
+        response=client.get("/api/archive?project=true&run_id="+rid)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            self.assertEqual(len(z.namelist()),3)
+            self.assertNotIn(b"forbidden",z.read(rid+"/workflow.json"))
+        data["nodes"][0]["data"]["text"]="API_KEY=private"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        wait_for(rid)
+        self.assertEqual(client.get("/api/archive?run_id="+rid).status_code,409)
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import zipfile
+import tempfile
+from starlette.background import BackgroundTask
 import os
 import re
 import shutil
@@ -59,6 +62,8 @@ class Decision(BaseModel):
 def init_db():
     with sqlite3.connect(DB) as db:
         db.execute("CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL)")
+
+        db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)")
 
 init_db()
 
@@ -134,6 +139,34 @@ RUNS: dict[str, dict] = {}
 LOCK = threading.RLock()
 
 
+def checkpoint(run):
+    snapshot = {k:v for k,v in run.items() if k != "allow_external_ai"}
+    with sqlite3.connect(DB) as db:
+        db.execute("INSERT OR REPLACE INTO runs VALUES (?,?)", (run["id"], json.dumps(snapshot)))
+
+
+def restore():
+    with sqlite3.connect(DB) as db:
+        rows = db.execute("SELECT snapshot FROM runs").fetchall()
+    for row, in rows:
+        run = json.loads(row)
+        run["allow_external_ai"] = False
+        if run["status"] in ("queued", "running"):
+            run.update(status="failed", error="Przerwano przez restart serwera")
+            checkpoint(run)
+        RUNS[run["id"]] = run
+
+
+restore()
+
+
+@app.get("/api/runs")
+def history():
+    with LOCK:
+        return [dict(public_run(r), name=r["workflow"]["name"], total=len(r["order"]))
+                for r in sorted(RUNS.values(), key=lambda r:-r["started"])]
+
+
 def public_run(run: dict):
     return json.loads(json.dumps({k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai"}}))
 
@@ -190,7 +223,7 @@ def advance(run_id: str):
         while run["position"] < len(run["order"]):
             nid = run["order"][run["position"]]
             data = nodes[nid]["data"]; kind = data["kind"]
-            with LOCK: run["steps"][nid] = {"state":"running"}; run["status"] = "running"
+            with LOCK: run["steps"][nid] = {"state":"running"}; run["status"] = "running"; checkpoint(run)
             incoming = [run["steps"][e["source"]].get("result",{}).get("text","") for e in workflow["edges"] if e["target"] == nid]
             previous = "\n".join(v for v in incoming if v)
             if run["mode"] == "preview":
@@ -199,7 +232,7 @@ def advance(run_id: str):
             elif kind == "approval":
                 with LOCK:
                     run["steps"][nid] = {"state":"waiting", "result":{"text":previous, "note":"Waiting for explicit approval"}}
-                    run["status"] = "waiting"; run["waiting_node"] = nid
+                    run["status"] = "waiting"; run["waiting_node"] = nid; checkpoint(run)
                 return
             elif kind == "agent":
                 provider = data.get("provider", "manual")
@@ -211,13 +244,24 @@ def advance(run_id: str):
                 folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
                 result = render_video(data,previous,folder,run_id,nid)
             else: result = {"text":previous,"note":"Workflow output collected"}
+            if run["mode"] == "execute":
+                folder = DATA / "runs" / run_id / nid
+                folder.mkdir(parents=True, exist_ok=True)
+                filename = result.get("filename", "video.mp4" if "artifact" in result else "result.txt")
+                path = folder / filename
+                if filename == "result.txt":
+                    path.write_text(result["text"], encoding="utf-8")
+                result.update(filename=filename, size=path.stat().st_size, created=path.stat().st_mtime,
+                              url=f"/api/runs/{run_id}/artifacts/{nid}")
             with LOCK:
-                run["steps"][nid] = {"state":"done", "result":result}; run["position"] += 1
-        with LOCK: run["status"] = "done"; run["finished"] = time.time()
+                run["steps"][nid] = {"state":"done", "result":result}; run["position"] += 1; checkpoint(run)
+        with LOCK: run["status"] = "done"; run["finished"] = time.time(); checkpoint(run)
     except Exception as e:
         with LOCK:
             run["status"] = "failed"; run["error"] = str(e)[:2500]
             if run["position"] < len(run["order"]): run["steps"][run["order"][run["position"]]] = {"state":"failed", "error":run["error"]}
+
+            checkpoint(run)
 
 @app.post("/api/runs",status_code=202)
 def start_run(request: RunRequest):
@@ -228,13 +272,14 @@ def start_run(request: RunRequest):
     with LOCK:
         if sum(r["status"] in {"queued","running","waiting"} for r in RUNS.values()) >= 8: raise HTTPException(429,"Too many active runs")
         RUNS[i] = run
+        checkpoint(run)
     threading.Thread(target=advance,args=(i,),daemon=True).start()
     return {"id":i}
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str):
     with LOCK:
-        if run_id not in RUNS: raise HTTPException(404,"Run not found (history is session-local)")
+        if run_id not in RUNS: raise HTTPException(404,"Run not found")
         return public_run(RUNS[run_id])
 
 @app.post("/api/runs/{run_id}/decision")
@@ -244,9 +289,9 @@ def decide(run_id: str, decision: Decision):
         if not run: raise HTTPException(404,"Run not found")
         if run["status"] != "waiting": raise HTTPException(409,"Run is not waiting")
         if not decision.approve:
-            run["status"] = "rejected"; return {"status":"rejected"}
+            run["status"] = "rejected"; checkpoint(run); return {"status":"rejected"}
         run["steps"][run.pop("waiting_node")]["state"] = "done"
-        run["position"] += 1; run["status"] = "queued"
+        run["position"] += 1; run["status"] = "queued"; checkpoint(run)
     threading.Thread(target=advance,args=(run_id,),daemon=True).start()
     return {"status":"queued"}
 
@@ -255,9 +300,67 @@ def artifact(run_id: str, node_id: str):
     if not ID.fullmatch(run_id) or not ID.fullmatch(node_id): raise HTTPException(404)
     with LOCK:
         if run_id not in RUNS or RUNS[run_id]["steps"].get(node_id,{}).get("state") != "done": raise HTTPException(404)
-    path = DATA / "runs" / run_id / node_id / "video.mp4"
-    if not path.is_file(): raise HTTPException(404)
-    return FileResponse(path,media_type="video/mp4",filename="workflow-video.mp4",content_disposition_type="inline")
+    path = registered(RUNS[run_id], node_id)
+    return FileResponse(path, filename=path.name, content_disposition_type="inline",
+                        headers={"X-Content-Type-Options":"nosniff"})
+
+
+def registered(run, nid):
+    name = run["steps"][nid].get("result", {}).get("filename")
+    if name not in {"video.mp4","result.txt","image.png","sound.wav","document.pdf"}:
+        raise HTTPException(404)
+    path = DATA / "runs" / run["id"] / nid / name
+    if not path.is_file() or path.resolve() != path:
+        raise HTTPException(404, "Brak pliku na dysku")
+    return path
+
+
+def safe_config(w):
+    keys = {"kind","label","text","provider","duration","format","animation","fps","resolution",
+            "style","transition","subtitles","music","effects","voice","scenes","engine"}
+    nodes = [{"id":n["id"], "position":{k:v for k,v in n.get("position",{}).items()
+                                      if k in ("x","y") and isinstance(v,(float,int))},
+              "data":{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))}}
+             for n in w["nodes"]]
+    return {"name":w["name"],"nodes":nodes,"edges":[dict(source=e["source"],target=e["target"]) for e in w["edges"]]}
+
+
+SENSITIVE = re.compile(r"(?i)api[ _-]?key|password|hasło|bearer |secret|token|private key|sk-[a-z0-9_-]{10,}|gh[pousr]_|github_pat_|AIza[\\w-]{25,}|://[^/ ]+:[^/ ]+@")
+
+
+@app.get("/api/archive")
+def archive(run_id: str | None = None, project: bool = False):
+    with LOCK:
+        runs = [json.loads(json.dumps(r)) for r in RUNS.values()
+                if r["mode"]=="execute" and (run_id is None or r["id"]==run_id)]
+    if not runs:
+        raise HTTPException(404, "Brak wykonań")
+    with tempfile.NamedTemporaryFile(dir=DATA, delete=False) as tmp:
+        target = Path(tmp.name)
+    try:
+        with zipfile.ZipFile(target,"w",allowZip64=True) as z:
+            for run in runs:
+                prefix = run["id"] + "/"
+                config = json.dumps(safe_config(run["workflow"]), ensure_ascii=False)
+                if SENSITIVE.search(config):
+                    raise HTTPException(409,"Eksport zablokowany. Sprawdź dane poufne w projekcie.")
+                if project:
+                    z.writestr(prefix+"workflow.json",config)
+                for nid, step in run["steps"].items():
+                    result = step.get("result",{})
+                    if SENSITIVE.search(result.get("text","")):
+                        raise HTTPException(409,"Eksport zablokowany. Sprawdź treść rezultatu.")
+                    if result.get("filename"):
+                        path = registered(run,nid)
+                        if path.suffix==".txt" and SENSITIVE.search(path.read_text(encoding="utf-8")):
+                            raise HTTPException(409,"Sprawdź dane poufne")
+                        z.write(path,prefix+nid+"/"+path.name)
+        return FileResponse(target,filename="studio.zip",media_type="application/zip",
+                            background=BackgroundTask(target.unlink))
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+
 
 DIST = ROOT / "frontend" / "dist"
 if DIST.is_dir():

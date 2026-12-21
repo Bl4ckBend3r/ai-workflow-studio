@@ -32,3 +32,8 @@ React Flow editor  <->  FastAPI (127.0.0.1)
 
 ## Threat model
 MVP is for a trusted local user on a single machine. Public deployment is unsupported. Treat prompt text, imported graphs, agent replies and model manifests as untrusted; do not evaluate them as code. Default to local/offline operation, approved sources, smallest permissions, and deterministic adapters. Provider CLI availability is not proof of auth or security isolation. External AI calls can incur plan usage and transfer submitted prompt data.
+
+## 0.2 persistence
+Single worker. SQLite snapshots after each transition restore runs without external consent.
+Only registered execution files are downloadable. Project archives include allowlisted graph fields and text sources.
+Secret detection is heuristic. Keep sensitive content out of prompts and media.
