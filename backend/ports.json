@@ -1,0 +1,28 @@
+{
+  "types": {
+    "text": {"label": "Tekst", "color": "#6aa5ff"},
+    "json": {"label": "JSON", "color": "#f2d64b"},
+    "image": {"label": "Obraz", "color": "#ff8f4d"},
+    "video": {"label": "Wideo", "color": "#4fd6a0"},
+    "audio": {"label": "Audio", "color": "#c77dff"},
+    "subtitles": {"label": "Napisy", "color": "#ff6fa3"},
+    "timeline": {"label": "Oś czasu", "color": "#35d0e6"}
+  },
+  "converts": {"json": ["text"], "timeline": ["json", "text"], "subtitles": ["text"]},
+  "blocks": {
+    "brief": {"in": [], "out": ["text"]},
+    "file": {"in": [], "out": ["text"]},
+    "media": {"in": [], "out": []},
+    "agent": {"in": ["text"], "out": ["text"]},
+    "storyboard": {"in": ["text", "json"], "out": ["json", "timeline", "text"]},
+    "image": {"in": ["text"], "out": ["image", "text"]},
+    "audio": {"in": ["text"], "out": ["audio", "text"]},
+    "video": {"in": ["text"], "out": ["video", "text"]},
+    "edit": {"in": ["text", "video"], "out": ["text", "video"]},
+    "transcribe": {"in": ["audio", "video"], "out": ["text", "subtitles"]},
+    "export": {"in": ["text"], "out": ["text"]},
+    "condition": {"in": ["any"], "out": ["any"]},
+    "approval": {"in": ["any"], "out": ["any"]},
+    "output": {"in": ["any"], "out": ["any"]}
+  }
+}

@@ -44,7 +44,17 @@ W kreatorze wpisz temat i osobną linię tekstu dla każdej sceny. Temat opisuje
 
 W kreatorze możesz włączyć polskiego lub angielskiego lektora z głosów Windows. Lektor czyta każdą linię osobno. Przy zbyt krótkim czasie sceny wydłuż film lub skróć tekst. Lektor działa lokalnie przez System.Speech. Wymaga zainstalowanego głosu w wybranym języku. Z muzyką i efektami miksuje się w jednej ścieżce.
 
+## Porty, storyboard i import mediów
+
+Kolor portu oznacza typ danych: tekst, JSON, obraz, wideo, audio, napisy lub oś czasu. Edytor i serwer odrzucają niezgodne połączenia. Akceptacja, Warunek i Zapis rezultatu przekazują dalej każdy typ. Zapisane wcześniej projekty działają bez zmian.
+
+Storyboard tworzy listę scen z osobnym czasem każdej sceny (0,5–60 s, do 60 scen i 600 s łącznie) oraz oś czasu. Sceny wpiszesz w ustawieniach bloku albo podasz tekstem, po jednej w linii, np. `Wstęp | 3`. Blok nie używa modelu AI.
+
+Import mediów kopiuje plik do `studio-data/media` po sprawdzeniu rozszerzenia, rozmiaru, sygnatury i zawartości przez FFprobe. Obsługuje PNG, JPG, WEBP do 30 MB, WAV, MP3, M4A, OGG, FLAC do 200 MB oraz MP4, MOV, WEBM do 1 GB. Import wymaga FFprobe.
+
 ## Ograniczenia
+
+- Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.
 
 - Blok pliku wczytuje TXT UTF-8 do grafu. Montaż łączy teksty lub 2–8 bezpośrednio podłączonych klipów w kolejności połączeń do MP4 1280 × 720, 30 fps. Eksport tworzy TXT albo dokument HTML z podglądem. Warunek sprawdza zawartość tekstu, pomija zależne bloki przy braku dopasowania. PNG to plansza tekstowa, WAV to melodia syntetyczna. Brak importu PDF, generowania AI scen, natywnego 3D.
 - Whisper wymaga CLI, lokalnego base.pt w ~/.cache/whisper i bezpośrednio podłączonego audio lub filmu z dźwiękiem. Nie potwierdzono transkrypcji ani działania z zalogowanym Claude Code lub Codex. Gemini, Comfy CLI, Remotion, Blender i mcp-video mają tylko wykrywanie, bez produkcyjnego wykonania.

@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import film, catalog
+from backend import artifacts, catalog, film, media, ports, storyboard
 from backend.processes import cancel_event, run_command
 import html
 import json
@@ -20,8 +20,10 @@ import uuid
 from collections import deque
 from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
@@ -31,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"file","image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"media","storyboard","file","image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -49,7 +51,9 @@ async def local_writes(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/") and origin not in {"http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"}:
             return JSONResponse({"detail": "Only local origins are allowed"}, status_code=403)
-        if not request.headers.get("content-type", "").startswith("application/json"):
+        # Neither type is CORS-safelisted, so another site cannot send it without a preflight.
+        expected = "application/octet-stream" if request.url.path == "/api/media" else "application/json"
+        if not request.headers.get("content-type", "").startswith(expected):
             return JSONResponse({"detail": "JSON required"}, status_code=415)
     return await call_next(request)
 
@@ -102,6 +106,13 @@ def validate(w: Workflow) -> list[str]:
                 raise ValueError("Nieznany silnik lub animacja")
             if type(data.get("duration",5)) is not int or not 1<=data.get("duration",5)<=30 or data.get("format","9:16") not in ("9:16","16:9","1:1"):
                 raise ValueError("Niepoprawny czas lub format planszy FFmpeg")
+        if data["kind"]=="storyboard" and data.get("board"):
+            storyboard.scenes_of(data["board"])
+        if data["kind"]=="media" and data.get("asset"):
+            if not isinstance(data["asset"],str) or not media.ASSET.fullmatch(data["asset"]) or data.get("assetType") not in ("image","video","audio"):
+                raise ValueError("Niepoprawny zaimportowany plik")
+        elif data["kind"]=="media" and data.get("assetType"):
+            raise ValueError("Niepoprawny zaimportowany plik")
         ids.add(nid.lower())
     ids = {n["id"] for n in w.nodes}
     if not ids:
@@ -109,14 +120,15 @@ def validate(w: Workflow) -> list[str]:
     adjacency = {x: [] for x in ids}
     indegree = {x: 0 for x in ids}
     seen_edges = set()
-    kinds = {n["id"]:n["data"]["kind"] for n in w.nodes}
+    blocks = {n["id"]:n["data"] for n in w.nodes}
     for e in w.edges:
         a, b = e.get("source"), e.get("target")
-        if not isinstance(a, str) or not isinstance(b, str) or a not in ids or b not in ids or a == b or (a, b) in seen_edges:
+        if not isinstance(a, str) or not isinstance(b, str) or a not in ids or b not in ids or a == b or any(not isinstance(e.get(k),(str,type(None))) for k in ("sourceHandle","targetHandle")):
             raise ValueError("Nieprawidłowe lub powtórzone połączenie")
-        if kinds[b] in {"brief","file"} or (kinds[b]=="transcribe" and kinds[a] not in {"audio","video"}):
-            raise ValueError("Niezgodne porty wejściowe")
-        seen_edges.add((a, b)); adjacency[a].append(b); indegree[b] += 1
+        link = (a, b, *ports.resolve(e, blocks))
+        if link in seen_edges:
+            raise ValueError("Nieprawidłowe lub powtórzone połączenie")
+        seen_edges.add(link); adjacency[a].append(b); indegree[b] += 1
     queue = deque(n["id"] for n in w.nodes if indegree[n["id"]] == 0)
     order = []
     while queue:
@@ -126,11 +138,13 @@ def validate(w: Workflow) -> list[str]:
             if not indegree[b]: queue.append(b)
     if len(order) != len(ids):
         raise ValueError("Graf zawiera cykl")
+    incoming = ports.check(order, w.edges, blocks)
     for n in w.nodes:
-        inputs=[kinds[e["source"]] for e in w.edges if e["target"]==n["id"]]
+        inputs=[t for _, _, t in incoming[n["id"]]]
         if n["data"]["kind"]=="transcribe" and len(inputs)!=1:
             raise ValueError("Transkrypcja wymaga jednego źródła")
-        if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or not 2<=len(inputs)<=8):
+        if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or len(inputs)>8
+                or len(inputs)<2 and all(s!="any" for _, s, _ in incoming[n["id"]])):
             raise ValueError("Połącz od 2 do 8 bloków wideo lub użyj samych tekstów")
         if n["data"]["kind"] in {"condition","edit","transcribe","export"} and not any(e["target"]==n["id"] for e in w.edges):
             raise ValueError("Podłącz dane wejściowe do bloku "+n["id"])
@@ -403,7 +417,7 @@ def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str)
     return {"text":caption,"note":"Animated title card rendered locally", "artifact": f"/api/runs/{run_id}/artifacts/{node_id}","metadata":probed}
 
 
-def montage(run,nid,inputs,previous):
+def montage(run,nid,clips,previous):
     folder=DATA/"runs"/run["id"]/nid
     folder.mkdir(parents=True,exist_ok=True)
     ffmpeg,ffprobe=shutil.which("ffmpeg"),shutil.which("ffprobe")
@@ -411,24 +425,65 @@ def montage(run,nid,inputs,previous):
         raise ValueError("Wymagany FFmpeg i FFprobe")
     args=[ffmpeg,"-v","error","-y"]
     filters=[]
-    for i,source in enumerate(inputs):
-        args.extend(["-i",str(registered(run,source))])
+    for i,clip in enumerate(clips):
+        args.extend(["-i",str(artifact_path(clip))])
         filters.append(f"[{i}:v]scale=1280:720:force_original_aspect_ratio=decrease,"
                        f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,setpts=PTS-STARTPTS[v{i}]")
-        streams=run["steps"][source]["result"]["metadata"]["streams"]
-        if any(s.get("codec_name")=="aac" for s in streams):
+        streams=clip["metadata"]["streams"]
+        if any(s.get("codec_type")=="audio" or s.get("codec_name")=="aac" for s in streams):
             filters.append(f"[{i}:a]aformat=sample_rates=44100:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]")
         else:
-            seconds=float(run["steps"][source]["result"]["metadata"]["format"]["duration"])
+            seconds=float(clip["metadata"]["format"]["duration"])
             filters.append(f"anullsrc=r=44100:cl=stereo:d={seconds:.6f}[a{i}]")
-    labels="".join(f"[v{i}][a{i}]" for i in range(len(inputs)))
-    filters.append(f"{labels}concat=n={len(inputs)}:v=1:a=1[outv][outa]")
+    labels="".join(f"[v{i}][a{i}]" for i in range(len(clips)))
+    filters.append(f"{labels}concat=n={len(clips)}:v=1:a=1[outv][outa]")
     subprocess_checked(args+["-filter_complex",";".join(filters),"-map","[outv]","-map","[outa]",
                           "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","video.mp4"],folder,timeout=420)
     meta=json.loads(subprocess_checked([ffprobe,"-v","error","-show_entries",
              "stream=codec_name,width,height,r_frame_rate:format=duration","-of","json","video.mp4"],folder,timeout=30))
     return dict(text=previous,note="Montaż 720p",metadata=meta,
                 artifact=f"/api/runs/{run['id']}/artifacts/{nid}")
+
+
+def collect(run, nid):
+    """Artifacts delivered to a block as (target port, artifact) pairs, in connection order."""
+    workflow = run["workflow"]
+    blocks = {n["id"]:n["data"] for n in workflow["nodes"]}
+    found, seen = [], set()
+    for edge in workflow["edges"]:
+        if edge["target"]!=nid:
+            continue
+        s, t = ports.resolve(edge, blocks)
+        for item in artifacts.of_step(DATA, run["id"], edge["source"], run["steps"][edge["source"]]):
+            if s in ("any", item["type"]) and ports.compatible(item["type"], t) and (t, item["id"], item["node"]) not in seen:
+                seen.add((t, item["id"], item["node"]))
+                found.append((t, item))
+    return found
+
+
+def input_text(run, nid):
+    """Text context of a block: captions of its parents, or contents of structured files sent to a text or JSON port."""
+    workflow = run["workflow"]
+    blocks = {n["id"]:n["data"] for n in workflow["nodes"]}
+    parts, seen = [], set()
+    for edge in workflow["edges"]:
+        if edge["target"]!=nid:
+            continue
+        s, t = ports.resolve(edge, blocks)
+        step = run["steps"][edge["source"]]
+        files = [x for x in artifacts.of_step(DATA, run["id"], edge["source"], step)
+                 if x["type"]==s and s in ("json","timeline","subtitles") and t in ("text","json")]
+        key = (edge["source"], s if files else None)
+        if key not in seen:
+            seen.add(key)
+            parts.extend([artifact_path(x).read_text(encoding="utf-8") for x in files]
+                         or [step.get("result",{}).get("text","")])
+    return "\n".join(v for v in parts if v)[:24000]
+
+
+def write_storyboard(folder, scenes, timeline):
+    for name, value in (("storyboard.json",scenes),("timeline.json",timeline)):
+        (folder/name).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
 
 
 def advance(run_id: str):
@@ -451,8 +506,9 @@ def advance(run_id: str):
                 run["steps"][nid] = {"state":"running"}
                 run["status"] = "running"
                 checkpoint(run)
-            incoming = [run["steps"][e["source"]].get("result",{}).get("text","") for e in workflow["edges"] if e["target"] == nid]
-            previous = "\n".join(v for v in incoming if v)[:24000]
+            previous = input_text(run, nid)
+            received = collect(run, nid) if run["mode"]=="execute" else []
+            extra = []
             parents = [run["steps"][e["source"]] for e in workflow["edges"] if e["target"]==nid]
             if any(p["state"]=="skipped" or p.get("result",{}).get("stop") for p in parents):
                 with LOCK:
@@ -462,9 +518,27 @@ def advance(run_id: str):
                     run["position"]+=1
                     checkpoint(run)
                 continue
-            if run["mode"] == "preview":
+            if kind == "storyboard":
+                scenes, timeline = storyboard.build(data.get("board"), previous)
+                result = dict(text="\n".join(x["text"] for x in scenes["scenes"]),
+                              note=f"{len(scenes['scenes'])} scen · {scenes['duration']:g} s · podział bez modelu AI",
+                              metadata=dict(scenes=len(scenes["scenes"]),duration=scenes["duration"]))
+                if run["mode"] == "preview":
+                    result["note"] = "Symulacja · " + result["note"]
+                else:
+                    folder = DATA/"runs"/run_id/nid
+                    folder.mkdir(parents=True,exist_ok=True)
+                    write_storyboard(folder,scenes,timeline)
+                    result["filename"] = "storyboard.json"
+                    extra.append((folder/"timeline.json","timeline",result["metadata"]))
+            elif run["mode"] == "preview":
                 result = {"text": data.get("text", "") or previous, "note": f"Symulacja bloku {kind} bez uruchamiania narzędzi."}
             elif kind in ("brief","file"): result = {"text":data.get("text", "")}
+            elif kind == "media":
+                source, record = media.find(DATA, data.get("asset"))
+                if record["type"] != data.get("assetType"):
+                    raise ValueError("Typ zaimportowanego pliku nie zgadza się z portem")
+                result = dict(text="", note="Plik lokalny · "+record["name"], metadata=record["metadata"], filename=source.name)
             elif kind == "condition":
                 match = data.get("text","") in previous
                 result = dict(text=previous,stop=not match,note="Warunek spełniony" if match else "Pominięto gałąź")
@@ -477,9 +551,11 @@ def advance(run_id: str):
                      "<h1>"+html.escape(workflow["name"])+"</h1>"+html.escape(previous)+"</html>")
                 (folder/"document.html").write_text(doc,encoding="utf-8")
                 result=dict(text=previous,filename="document.html")
-            elif kind=="edit" and any(p["result"].get("filename")=="video.mp4" for p in parents) and all(
-                    nodes[e["source"]]["data"]["kind"]=="video" for e in workflow["edges"] if e["target"]==nid):
-                result=montage(run,nid,[e["source"] for e in workflow["edges"] if e["target"]==nid],previous)
+            elif kind=="edit" and any(t=="video" for t, _ in received):
+                clips=[item for t, item in received if t=="video"]
+                if not 2<=len(clips)<=8:
+                    raise ValueError("Montaż wymaga od 2 do 8 klipów")
+                result=montage(run,nid,clips,previous)
             elif kind == "edit":
                 result = dict(text="\n".join([x for x in [previous,data.get("text")] if x]))
             elif kind in {"image","audio"}:
@@ -503,13 +579,17 @@ def advance(run_id: str):
                 model=Path.home()/".cache"/"whisper"/"base.pt"
                 if not binary or not model.is_file():
                     raise ValueError("Wymagany Whisper CLI i lokalny model base.pt")
-                source=next(e["source"] for e in workflow["edges"] if e["target"]==nid)
-                media=registered(run,source)
+                if len(received)!=1:
+                    raise ValueError("Transkrypcja wymaga jednego źródła")
+                recording=artifact_path(received[0][1])
                 folder=DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
-                subprocess_checked([binary,str(media),"--model",str(model),"--output_format","txt",
+                subprocess_checked([binary,str(recording),"--model",str(model),"--output_format","all",
                                     "--language","pl","--fp16","False"],folder,timeout=300)
-                result=dict(text=(folder/(media.stem+".txt")).read_text(encoding="utf-8")[:24000])
+                result=dict(text=(folder/(recording.stem+".txt")).read_text(encoding="utf-8")[:24000])
+                subtitles=folder/(recording.stem+".srt")
+                if subtitles.is_file():
+                    extra.append((subtitles,"subtitles",None))
             elif kind == "approval":
                 with LOCK:
                     if run["status"]=="cancelled": return
@@ -518,7 +598,8 @@ def advance(run_id: str):
                                    text=d.get("text",""),engine=d.get("engine") or d.get("provider"))
                               for d in following]
                     run["steps"][nid] = {"state":"waiting", "review":review,
-                                         "result":{"text":previous, "note":"Wymagana akceptacja"}}
+                                         "result":{"text":previous, "note":"Wymagana akceptacja",
+                                                   "artifacts":[item for _, item in received]}}
                     run["status"] = "waiting"; run["waiting_node"] = nid; checkpoint(run)
                 return
             elif kind == "agent":
@@ -535,11 +616,15 @@ def advance(run_id: str):
                 folder = DATA / "runs" / run_id / nid
                 folder.mkdir(parents=True, exist_ok=True)
                 filename = result.get("filename", "video.mp4" if "artifact" in result else "result.txt")
-                path = folder / filename
+                path = (DATA/"media" if kind=="media" else folder) / filename
                 if filename == "result.txt":
                     path.write_text(result["text"], encoding="utf-8")
                 result.update(filename=filename, size=path.stat().st_size, created=path.stat().st_mtime,
                               url=f"/api/runs/{run_id}/artifacts/{nid}")
+                own = [(path,None,result.get("metadata")),*extra]
+                result["artifacts"] = [artifacts.describe(DATA,p,run_id,nid,meta,kind=t) for p,t,meta in own]
+                if ports.outputs(data) == ["any"]:
+                    result["artifacts"] += [item for _, item in received if item["type"]!="text"]
             with LOCK:
                 if run["status"]=="cancelled": return
                 run["steps"][nid] = {"state":"done", "input":previous, "result":result}; run["position"] += 1; checkpoint(run)
@@ -632,34 +717,82 @@ def decide(run_id: str, decision: Decision):
     return {"status":"queued"}
 
 @app.get("/api/runs/{run_id}/artifacts/{node_id}")
-def artifact(run_id: str, node_id: str):
+def artifact(run_id: str, node_id: str, artifact: str | None = None):
     if not ID.fullmatch(run_id) or not ID.fullmatch(node_id): raise HTTPException(404)
     with LOCK:
         if run_id not in RUNS or RUNS[run_id]["steps"].get(node_id,{}).get("state") != "done": raise HTTPException(404)
-    path = registered(RUNS[run_id], node_id)
-    return FileResponse(path, filename=path.name, content_disposition_type="inline",
+    path = registered(RUNS[run_id], node_id, artifact)
+    return local_file(path, path.name)
+
+
+def local_file(path, name):
+    return FileResponse(path, filename=name, media_type=artifacts.FORMATS[path.suffix[1:]][1], content_disposition_type="inline",
                         headers={"X-Content-Type-Options":"nosniff",
                                  "Content-Security-Policy":"sandbox; default-src 'none'; style-src 'unsafe-inline'"})
 
 
-def registered(run, nid):
-    name = run["steps"][nid].get("result", {}).get("filename")
-    if name not in {"video.mp4","result.txt","image.png","sound.wav","document.html"}:
-        raise HTTPException(404)
-    path = DATA / "runs" / run["id"] / nid / name
-    if not path.is_file() or path.resolve() != path:
-        raise HTTPException(404, "Brak pliku na dysku")
-    return path
+def artifact_path(item):
+    try:
+        return artifacts.locate(DATA, item)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Brak pliku na dysku") from exc
+
+
+def registered(run, nid, artifact_id=None):
+    for item in artifacts.of_step(DATA, run["id"], nid, run["steps"][nid]):
+        if artifact_id in (None, item["id"]):
+            return artifact_path(item)
+    raise HTTPException(404, "Brak pliku na dysku")
+
+
+@app.post("/api/media", status_code=201)
+async def import_media(request: Request):
+    """Receive one local file as a raw body. Nothing is read from a client-supplied path."""
+    name = unquote(request.headers.get("x-filename", ""))
+    try:
+        limit = media.LIMITS[artifacts.FORMATS[media.extension(name)][0]]
+    except ValueError as exc:
+        raise HTTPException(415, str(exc)) from exc
+    too_large = HTTPException(413, f"Plik przekracza limit {limit // media.MB} MB")
+    if request.headers.get("content-length", "0").isdigit() and int(request.headers.get("content-length", "0")) > limit:
+        raise too_large
+    (DATA/"media").mkdir(exist_ok=True)
+    temporary = DATA/"media"/(uuid.uuid4().hex+".part")
+    try:
+        size = 0
+        with temporary.open("wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    raise too_large
+                out.write(chunk)
+        return await run_in_threadpool(media.store, DATA, temporary, name)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@app.get("/api/media/{asset}")
+def media_file(asset: str):
+    try:
+        path, record = media.find(DATA, asset)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return local_file(path, record["name"])
 
 
 def safe_config(w):
     keys = {"kind","label","text","provider","duration","format","animation","fps","resolution",
-            "style","transition","subtitles","music","effects","document","voice","scenes","engine"}
+            "style","transition","subtitles","music","effects","document","voice","scenes","engine","asset","assetType"}
     nodes = [{"id":n["id"], "position":{k:v for k,v in n.get("position",{}).items()
                                       if k in ("x","y") and isinstance(v,(float,int))},
-              "data":{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))}}
+              "data":{**{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))},
+                      **({"board":[dict(text=x["text"],duration=x["duration"]) for x in n["data"]["board"]]}
+                         if n["data"]["kind"]=="storyboard" and n["data"].get("board") else {})}}
              for n in w["nodes"]]
-    return {"name":w["name"],"nodes":nodes,"edges":[dict(source=e["source"],target=e["target"]) for e in w["edges"]]}
+    return {"name":w["name"],"nodes":nodes,"edges":[
+        {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}
 
 
 SENSITIVE = re.compile(r"(?i)api[ _-]?key|password|hasło|bearer |secret|token|private key|sk-[a-z0-9_-]{10,}|gh[pousr]_|github_pat_|AIza[\w-]{25,}|://[^/ ]+:[^/ ]+@")
@@ -689,9 +822,13 @@ def archive(run_id: str | None = None, project: bool = False):
                         raise HTTPException(409,"Eksport zablokowany. Sprawdź treść rezultatu.")
                     if result.get("filename"):
                         path = registered(run,nid)
-                        if path.suffix in {".txt",".html"} and SENSITIVE.search(path.read_text(encoding="utf-8")):
-                            raise HTTPException(409,"Sprawdź dane poufne")
-                        z.write(path,prefix+nid+"/"+path.name)
+                        for item in artifacts.of_step(DATA,run["id"],nid,step):
+                            if item["node"]!=nid:
+                                continue
+                            part = artifact_path(item)
+                            if part.suffix in {".txt",".html",".json",".srt"} and SENSITIVE.search(part.read_text(encoding="utf-8")):
+                                raise HTTPException(409,"Sprawdź dane poufne")
+                            z.write(part,prefix+nid+"/"+part.name)
                         if project and result.get("source")=="index.html":
                             source=path.with_name("index.html")
                             if source.resolve()!=source or SENSITIVE.search(source.read_text(encoding="utf-8")):

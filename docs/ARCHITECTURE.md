@@ -57,3 +57,14 @@ before atomic staging. No extraction, package scripts or automatic installation.
 
 Approval snapshots contain the preceding text and immediate successor labels, prompts and engines.
 Restart clears external consent. A decision requires a JSON boolean. Imported graphs are validated before editing.
+
+## Typed ports and artifacts
+backend/ports.json is the single port table for backend and GUI. ports.py and ports.js apply the same rules, and a test
+compares them. Types: text, json, image, video, audio, subtitles, timeline. JSON, timeline and subtitles also connect to
+text ports. Approval, condition and output accept any type and forward it. Edges store sourceHandle and targetHandle;
+edges without them are resolved to the pre-typed behaviour, so saved workflows stay valid.
+A step result lists artifacts: id, type, format, metadata, node and a path relative to the data directory. Pass-through
+blocks forward references, not copies. Paths outside runs/ and media/ are refused.
+Storyboard deterministically writes storyboard.json (scenes) and timeline.json (start, end, duration). No model is used.
+POST /api/media accepts a raw application/octet-stream body with an X-Filename header. It checks the extension allowlist,
+size, signature and FFprobe result with a fixed demuxer, then stores the file under a generated name in media/.
