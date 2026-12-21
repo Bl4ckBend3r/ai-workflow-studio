@@ -7,3 +7,5 @@ HyperFrames renderuje pięć presetów z ruchem kamery i animacją tekstu. FFmpe
 Walidacja na Windows obejmowała 49 testów, kompilację Vite, render HyperFrames 1080 × 1920 z obrazem, wideo, polskim lektorem, muzyką i SRT, kontrolę FFprobe, porównanie klatek oraz ponowne użycie jednej niezmienionej sceny. W przeglądarce wykonano podgląd 360 × 640 i pobrano MP4. Produkcja deterministyczna korzystała wyłącznie z narzędzi lokalnych.
 
 Whisper z rzeczywistym modelem nadal jest niezweryfikowany. Napisy trafiają do obrazu i osobnego SRT. Dźwięk źródłowy klipu należy dodać jako osobną warstwę. Graf Graphify code-only i pliki testowe są lokalne.
+
+Akceleracja GPU. **Narzędzia i modele** sprawdzają CUDA, wolny VRAM, FP16 i rzeczywiste kodowanie NVENC. Whisper obsługuje Auto, CPU i GPU. Zapisane bloki bez wyboru używają CPU, a Auto może ponowić na CPU. Reel opcjonalnie koduje końcowy MP4 przez NVENC z rezerwą libx264. Test sprzętowy NVENC na RTX 4060 Ti przeszedł.

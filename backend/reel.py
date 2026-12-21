@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import artifacts, media, narration, reel_audio, reel_visual, storyboard
+from backend import acceleration, artifacts, media, narration, reel_audio, reel_visual, storyboard
 from backend.processes import Cancelled, check_cancelled, run_command
 
 SECONDS = Annotated[float, Field(ge=0, le=600, allow_inf_nan=False)]
@@ -60,6 +60,7 @@ class Settings(BaseModel):
     format: Literal["9:16", "16:9", "1:1"] = "9:16"
     resolution: Literal[360, 720, 1080] = 720
     fps: Literal[24, 25, 30, 60] = 30
+    encoder: Literal["cpu", "nvenc"] = "cpu"
     transition: Literal["preset", "cut", "fade", "slide", "zoom", "crossfade"] = "preset"
     camera: Literal["preset", "static", "pan", "zoom", "ken-burns"] = "preset"
     voice: Literal["none", "pl-PL", "en-US"] = "none"
@@ -346,7 +347,8 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
     if transition == "cut" or len(clips)==1:
         (folder/"clips.txt").write_text("".join(f"file '{p.name}'\n" for p in clips), encoding="ascii")
         inputs = ["-f","concat","-safe","1","-i","clips.txt"]
-        video_filter, video_map, audio_index = [], ["-map","0:v:0","-c:v","copy"], 1
+        video_filter, video_map, audio_index = [], ["-map","0:v:0"], 1
+        default_encoder = "copy"
     else:
         inputs, filters, cumulative = [], [], 0
         for i, clip in enumerate(clips):
@@ -362,14 +364,36 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
                             f"duration={fade:.9f}:offset={cumulative:.9f}[join{i}]"])
             current = f"join{i}"
         video_filter = ["-filter_complex_threads","1","-filter_complex",";".join(filters)]
-        video_map = ["-map",f"[{current}]","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p"]
+        video_map = ["-map",f"[{current}]"]
+        default_encoder = "libx264"
         audio_index = len(clips)
     audio_args = ["-map",f"{audio_index}:a:0","-c:a","aac"] if audio else ["-an"]
     if audio:
         inputs.extend(["-i", audio.name])
-    run_command(base+inputs+video_filter+video_map+audio_args+
-                ["-t",f"{sum(s['duration'] for s in scenes):.9f}","-movflags","+faststart","video.mp4"],
-                folder, timeout=420)
+    options = {
+        "copy":["-c:v","copy"],
+        "libx264":["-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p"],
+        "h264_nvenc":["-c:v","h264_nvenc","-preset","p4","-pix_fmt","yuv420p"],
+    }
+
+    def encode(name):
+        run_command(base+inputs+video_filter+video_map+options[name]+audio_args+
+                    ["-t",f"{sum(s['duration'] for s in scenes):.9f}","-movflags","+faststart","video.mp4"],
+                    folder, timeout=420)
+
+    if settings.encoder == "cpu":
+        encode(default_encoder)
+        return dict(encoder=default_encoder, encoderFallback=False)
+    if acceleration.nvenc_status(ffmpeg,folder)["state"] == "ready":
+        try:
+            encode("h264_nvenc")
+            return dict(encoder="h264_nvenc", encoderFallback=False)
+        except Cancelled:
+            raise
+        except RuntimeError:
+            (folder/"video.mp4").unlink(missing_ok=True)
+    encode("libx264")
+    return dict(encoder="libx264", encoderFallback=True)
 
 
 def render(settings, received, root, folder):
@@ -400,10 +424,10 @@ def render(settings, received, root, folder):
     compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder)
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",compiled,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking)
-    assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
+    encoding = assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
     duration = sum(s["duration"] for s in compiled)
     info = verify_video(folder/"video.mp4",tools["ffprobe"],settings,duration,audio is not None)
-    info.update(cacheHits=hits, scenes=len(compiled), quality="preview" if settings.resolution==360 else "final")
+    info.update(**encoding,cacheHits=hits,scenes=len(compiled),quality="preview" if settings.resolution==360 else "final")
     clips, start = [], 0
     for scene in compiled:
         end = start+scene["duration"]

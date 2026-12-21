@@ -45,6 +45,8 @@ export default function ReelFields({value = {}, change, disabled, sources = []})
         value={value.format || '9:16'} onChange={v => update('format', v)}/>
       <Select label="Jakość MP4" options={{360:'Szybki podgląd 360p',720:'Finalny 720p',1080:'Finalny 1080p'}}
         value={value.resolution || 720} onChange={v => update('resolution', +v)}/>
+      <Select label="Enkoder MP4" options={{cpu:'CPU',nvenc:'GPU · NVIDIA NVENC z rezerwą CPU'}}
+        value={value.encoder || 'cpu'} onChange={v => update('encoder', v)}/>
       <Select label="Przejście" options={{preset:'Z szablonu',cut:'Cięcie',fade:'Wygaszenie do czerni',slide:'Przesunięcie',zoom:'Zoom',crossfade:'Przenikanie'}}
         value={value.transition || 'preset'} onChange={v => update('transition', v)}/>
       <Select label="Ruch kamery" options={{preset:'Z szablonu',static:'Statyczny',pan:'Panoramowanie',zoom:'Zoom','ken-burns':'Ken Burns'}}

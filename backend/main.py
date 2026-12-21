@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import artifacts, catalog, film, media, ports, reel, storyboard
+from backend import acceleration, artifacts, catalog, film, media, ports, reel, storyboard
 from backend.processes import cancel_event, run_command
 import html
 import json
@@ -110,6 +110,8 @@ def validate(w: Workflow) -> list[str]:
             storyboard.scenes_of(data["board"])
         if data["kind"]=="reel":
             reel.Settings.model_validate(data.get("reel", {}))
+        if data["kind"]=="transcribe" and data.get("device","cpu") not in ("auto","cpu","gpu"):
+            raise ValueError("Urządzenie Whisper: Auto, CPU lub GPU")
         if data["kind"]=="media" and data.get("asset"):
             if not isinstance(data["asset"],str) or not media.ASSET.fullmatch(data["asset"]) or data.get("assetType") not in ("image","video","audio","subtitles","json"):
                 raise ValueError("Niepoprawny zaimportowany plik")
@@ -173,6 +175,13 @@ def versions(consent: Decision):
     if not consent.approve:
         raise HTTPException(403,"Wymagana zgoda")
     return catalog.versions()
+
+
+@app.post("/api/acceleration")
+def acceleration_report(consent: Decision):
+    if not consent.approve:
+        raise HTTPException(403,"Wymagana zgoda")
+    return acceleration.report(DATA)
 
 
 download={"status":"idle","bytes":0}
@@ -588,9 +597,12 @@ def advance(run_id: str):
                 recording=artifact_path(received[0][1])
                 folder=DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
-                subprocess_checked([binary,str(recording),"--model",str(model),"--output_format","all",
-                                    "--language","pl","--fp16","False","--word_timestamps","True"],folder,timeout=300)
-                result=dict(text=(folder/(recording.stem+".txt")).read_text(encoding="utf-8")[:24000])
+                device = acceleration.transcribe(binary,recording,model,folder,data.get("device","cpu"),
+                                                 runner=subprocess_checked)
+                mode = "FP16" if device["fp16"] else "FP32"
+                note = f"Whisper · {device['device']} · {mode}" + (" · powrót do CPU" if device["fallback"] else "")
+                result=dict(text=(folder/(recording.stem+".txt")).read_text(encoding="utf-8")[:24000],
+                            note=note,metadata=device)
                 subtitles=folder/(recording.stem+".srt")
                 if subtitles.is_file():
                     extra.append((subtitles,"subtitles",None))
@@ -799,7 +811,7 @@ def media_file(asset: str):
 
 def safe_config(w):
     keys = {"kind","label","text","provider","duration","format","animation","fps","resolution",
-            "style","transition","subtitles","music","effects","document","voice","scenes","engine","asset","assetType"}
+            "style","transition","subtitles","music","effects","document","voice","scenes","engine","asset","assetType","device"}
     nodes = [{"id":n["id"], "position":{k:v for k,v in n.get("position",{}).items()
                                       if k in ("x","y") and isinstance(v,(float,int))},
               "data":{**{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))},
