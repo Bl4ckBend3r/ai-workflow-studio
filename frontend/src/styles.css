@@ -30,6 +30,11 @@ progress{accent-color:#a48bff;width:100%;height:8px;margin:12px 0}
 
 .review pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
 *{scrollbar-width:thin;scrollbar-color:#445069 #161c28}
+.reel-start{margin-left:8px}
+.reel-fields .reel-layer{margin:8px 0;padding:8px;background:#1a2131;border:1px solid #30394c;border-radius:8px}
+.reel-layer summary,.reel-fields>details>summary{cursor:pointer;padding:4px 0}
+.reel-fields>.reel-check{display:flex;align-items:center;gap:7px}
+.reel-fields>.reel-check input{width:auto;margin:0}
 
 .ports{margin:10px 0 0;font-size:10px}
 .port-row{position:relative;display:flex;justify-content:space-between;min-height:18px;align-items:center}

@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import artifacts, catalog, film, media, ports, storyboard
+from backend import artifacts, catalog, film, media, ports, reel, storyboard
 from backend.processes import cancel_event, run_command
 import html
 import json
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"media","storyboard","file","image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"reel","media","storyboard","file","image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -42,7 +42,7 @@ TOOLS.update(whisper="https://github.com/openai/whisper",blender="https://www.bl
              **{"mcp-video":"https://modelcontextprotocol.io/"})
 ID = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 
-app = FastAPI(title="AI Workflow Studio", version="0.2.0")
+app = FastAPI(title="AI Workflow Studio", version="0.3.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 @app.middleware("http")
@@ -108,8 +108,10 @@ def validate(w: Workflow) -> list[str]:
                 raise ValueError("Niepoprawny czas lub format planszy FFmpeg")
         if data["kind"]=="storyboard" and data.get("board"):
             storyboard.scenes_of(data["board"])
+        if data["kind"]=="reel":
+            reel.Settings.model_validate(data.get("reel", {}))
         if data["kind"]=="media" and data.get("asset"):
-            if not isinstance(data["asset"],str) or not media.ASSET.fullmatch(data["asset"]) or data.get("assetType") not in ("image","video","audio"):
+            if not isinstance(data["asset"],str) or not media.ASSET.fullmatch(data["asset"]) or data.get("assetType") not in ("image","video","audio","subtitles","json"):
                 raise ValueError("Niepoprawny zaimportowany plik")
         elif data["kind"]=="media" and data.get("assetType"):
             raise ValueError("Niepoprawny zaimportowany plik")
@@ -141,6 +143,8 @@ def validate(w: Workflow) -> list[str]:
     incoming = ports.check(order, w.edges, blocks)
     for n in w.nodes:
         inputs=[t for _, _, t in incoming[n["id"]]]
+        if n["data"]["kind"]=="reel" and not set(inputs).intersection({"timeline","json"}):
+            raise ValueError("Połącz oś czasu storyboardu z Produkcją rolki")
         if n["data"]["kind"]=="transcribe" and len(inputs)!=1:
             raise ValueError("Transkrypcja wymaga jednego źródła")
         if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or len(inputs)>8
@@ -152,7 +156,7 @@ def validate(w: Workflow) -> list[str]:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "0.2.0"}
+    return {"status": "ok", "version": "0.3.0"}
 
 @app.get("/api/tools")
 def tools():
@@ -585,11 +589,15 @@ def advance(run_id: str):
                 folder=DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
                 subprocess_checked([binary,str(recording),"--model",str(model),"--output_format","all",
-                                    "--language","pl","--fp16","False"],folder,timeout=300)
+                                    "--language","pl","--fp16","False","--word_timestamps","True"],folder,timeout=300)
                 result=dict(text=(folder/(recording.stem+".txt")).read_text(encoding="utf-8")[:24000])
                 subtitles=folder/(recording.stem+".srt")
                 if subtitles.is_file():
                     extra.append((subtitles,"subtitles",None))
+                words = folder/(recording.stem+".json")
+                if words.is_file():
+                    words.replace(folder/"words.json")
+                    extra.append((folder/"words.json","json",None))
             elif kind == "approval":
                 with LOCK:
                     if run["status"]=="cancelled": return
@@ -611,6 +619,13 @@ def advance(run_id: str):
             elif kind == "video":
                 folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
                 result = render_video(data,previous,folder,run_id,nid)
+            elif kind == "reel":
+                folder = DATA / "runs" / run_id / nid
+                folder.mkdir(parents=True, exist_ok=True)
+                settings = reel.Settings.model_validate(data.get("reel", {}))
+                metadata, extra = reel.render(settings, received, DATA, folder)
+                result = dict(text="", filename="video.mp4", metadata=metadata,
+                              note=f"HyperFrames · {metadata['scenes']} scen · {metadata['cacheHits']} z cache")
             else: result = {"text":previous,"note":"Zebrano tekst"}
             if run["mode"] == "execute":
                 folder = DATA / "runs" / run_id / nid
@@ -789,7 +804,9 @@ def safe_config(w):
                                       if k in ("x","y") and isinstance(v,(float,int))},
               "data":{**{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))},
                       **({"board":[dict(text=x["text"],duration=x["duration"]) for x in n["data"]["board"]]}
-                         if n["data"]["kind"]=="storyboard" and n["data"].get("board") else {})}}
+                         if n["data"]["kind"]=="storyboard" and n["data"].get("board") else {}),
+                      **({"reel":reel.Settings.model_validate(n["data"].get("reel",{})).model_dump()}
+                         if n["data"]["kind"]=="reel" else {})}}
              for n in w["nodes"]]
     return {"name":w["name"],"nodes":nodes,"edges":[
         {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}

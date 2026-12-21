@@ -2,7 +2,21 @@
 
 Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy moduł umożliwia planowanie wideo i renderowanie prostych plansz animowanych. Interfejs jest w języku polskim.
 
-## Wersja rozwojowa 0.2.0
+## Reel Production Engine 0.3
+
+W Kreatorze filmów wybierz **Utwórz rolkę 0.3** albo połącz wyjście **Oś czasu** bloku Storyboard z blokiem **Produkcja rolki**. Możesz przeprowadzić połączenie przez blok Akceptacja. Ustaw indywidualne czasy w Storyboardzie. Starsze grafy korzystają z dotychczasowych bloków wideo.
+
+1. Zaimportuj lokalny obraz, klip, audio albo SRT i połącz odpowiedni port z Produkcją rolki. Znaczniki słów można wczytać przez port JSON w postaci `{"words":[{"word":"tekst","start":0.1,"end":0.8}]}` albo połączyć wyjście JSON bloku Transkrypcja.
+2. W ustawieniach Produkcji rolki wybierz preset i dodaj warstwy. W każdej wskaż scenę i blok źródłowy. Początek oraz koniec są czasem lokalnym sceny, a przesunięcie określa miejsce w pliku źródłowym. Pusty koniec używa dostępnego czasu klipu lub sceny.
+3. Wybierz 360p do szybkiego renderu, 720p albo 1080p na krótszym boku oraz proporcje. Dostępne są układy Cinematic, Kinetic Typography, Documentary, Data Storytelling i Product Promo. Przejścia zachowują planowaną długość osi czasu.
+4. Włącz lektora Windows lub podłącz nagranie jako warstwę lektora. Synchronizacja może wydłużyć scenę według pomiaru FFprobe. Napisy korzystają z SRT albo tekstu sceny i czasu narracji. Znaczniki słów umożliwiają podświetlanie.
+5. Uruchom wykonanie. W **Rezultatach** pobierzesz zweryfikowane MP4, końcową oś czasu JSON oraz dostępne SRT i WAV. Podgląd 360p tworzy odtwarzalny plik. Przycisk **Symuluj** nadal sprawdza graf bez renderowania.
+
+HyperFrames rysuje sceny z lokalnych plików. FFmpeg składa przejścia i miksuje narrację, muzykę i efekty, z głośnością, narastaniem, zanikaniem i opcjonalnym ściszaniem muzyki pod głosem. Klipy wideo są wprowadzane jako obraz, a dźwięk jest osobną warstwą. Napisy są wypalane w MP4 i dostępne również jako osobny SRT. Tekst i ustawienia nie mogą wprowadzać skryptów do renderera.
+
+Cache MP4 scen w `studio-data/cache/reel-v3/` uwzględnia parametry, skróty użytych plików i wersje narzędzi. Montaż końcowy, audio oraz narracja systemowa są przeliczane przy kolejnym uruchomieniu. Produkcja deterministyczna korzysta z lokalnych narzędzi. Do testu 1080 × 1920 ustaw `$env:TEST_REEL="1"` na Windows z polskim głosem i konfiguracją HyperFrames opisaną niżej.
+
+## Funkcje wprowadzone w 0.2.0
 
 - Dashboard zawiera licznik projektów, wykonań i plików oraz generator propozycji. Codex lub Claude Code otrzymuje opis dopiero po potwierdzeniu kosztów. Generator przyjmuje rozgałęzienia, wyświetla kolejność, zależności, parametry, narzędzia, modele i przewidywane pliki. Wynik otwiera się w edytorze do akceptacji i ręcznej edycji. Bez odpowiedzi agenta nie ma propozycji.
 - Projekty obsługują SQLite, import i eksport JSON. Edytor React Flow sprawdza cykle, połączenia i typy bloków. Symulacja nie wywołuje narzędzi.
@@ -61,12 +75,12 @@ Import mediów kopiuje plik do `studio-data/media` po sprawdzeniu rozszerzenia, 
 - Diagnostyka odczytuje pamięć i GPU z Windows, nazwy z wybranych lokalnych katalogów skilli, wtyczek, modeli Whisper oraz globalnych konfiguracji MCP Claude i Codex. Nie sprawdza aktywacji ani autoryzacji. Kontrola wersji uruchamia lokalne CLI po zgodzie. Pobieranie obejmuje wyłącznie archiwum npm HyperFrames 0.10.51, sprawdza rozmiar, SHA-512 i deklarację licencji. Brak automatycznej instalacji zależności, aktualizacji i rollbacku. Testowano weryfikację z lokalnej kopii, bez pobierania.
 - Jeden proces serwera. Historia jest ładowana do pamięci, bez paginacji i retencji. Dziennik dotyczy zmian statusów etapów, bez strumienia stdout. Przed ponowieniem sprawdź miejsce na dysku.
 
-### Pozostały zakres specyfikacji 0.2.0
+### Pozostałe ograniczenia
 
 | Obszar | Brakująca funkcja lub weryfikacja |
 | --- | --- |
-| Rezultaty i edytor | Import materiałów audio, wideo i dokumentów. Powiązanie importowanych oryginałów z ZIP projektu. Porty z typami danych dla wszystkich bloków. |
-| Produkcja filmowa | Sceny AI i modelowane 3D. Osobna ścieżka napisów do włączania w odtwarzaczu. Obsługa własnych ścieżek muzycznych i efektów. |
+| Rezultaty i edytor | Import dokumentów PDF. Przenoszenie projektu z ponownym powiązaniem załączników. |
+| Produkcja filmowa | Sceny AI i modelowane 3D. Przełączalna ścieżka napisów wewnątrz MP4. Cache narracji systemowej. |
 | Agenci i integracje | Próby z rzeczywistym kontem Claude Code i Codex oraz z lokalnym modelem Whisper. Adaptery wykonawcze Gemini, ComfyUI, Remotion, Blender i MCP Video. |
 | Zależności | Instalacja pełnego łańcucha po zatwierdzeniu, sprawdzanie zgodności wersji pozostałych narzędzi i raportowanie wyniku instalacji. |
 | Wykonanie | Dziennik komunikatów narzędzi i postęp w obrębie pojedynczego renderu. |

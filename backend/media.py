@@ -7,9 +7,10 @@ from pathlib import Path
 
 from backend.artifacts import FORMATS
 from backend.processes import run_command
+from backend.reel_audio import parse_srt, parse_words
 
 MB = 1024 * 1024
-LIMITS = {"image": 30 * MB, "audio": 200 * MB, "video": 1024 * MB}
+LIMITS = {"image": 30 * MB, "audio": 200 * MB, "video": 1024 * MB, "subtitles": 2 * MB, "json": 2 * MB}
 ASSET = re.compile(r"[0-9a-f]{32}")
 # extension: (FFprobe demuxer, signature check). A fixed demuxer keeps playlists from being followed.
 SIGNATURES = {
@@ -30,8 +31,8 @@ SIGNATURES = {
 def extension(name: str) -> str:
     suffix = Path(name).suffix[1:].lower()
     suffix = "jpg" if suffix == "jpeg" else suffix
-    if suffix not in SIGNATURES:
-        raise ValueError("Obsługiwane pliki: PNG, JPG, WEBP, MP4, MOV, WEBM, WAV, MP3, M4A, OGG, FLAC")
+    if suffix not in SIGNATURES and suffix not in ("srt","json"):
+        raise ValueError("Obsługiwane pliki: PNG, JPG, WEBP, MP4, MOV, WEBM, WAV, MP3, M4A, OGG, FLAC, SRT i JSON ze słowami")
     return suffix
 
 
@@ -60,10 +61,17 @@ def probe(path: Path, suffix: str) -> dict:
 def store(root: Path, temporary: Path, name: str) -> dict:
     """Verify a received file and move it under a server-generated name."""
     suffix = extension(name)
-    with temporary.open("rb") as handle:
-        if not SIGNATURES[suffix][1](handle.read(16)):
-            raise ValueError("Zawartość pliku nie pasuje do rozszerzenia")
-    metadata = probe(temporary, suffix)
+    if suffix == "srt":
+        metadata = dict(cues=len(parse_srt(temporary.read_text(encoding="utf-8-sig"))))
+    elif suffix == "json":
+        words = parse_words(temporary)
+        metadata = dict(words=len(words))
+        temporary.write_text(json.dumps({"words": words}, ensure_ascii=False), encoding="utf-8")
+    else:
+        with temporary.open("rb") as handle:
+            if not SIGNATURES[suffix][1](handle.read(16)):
+                raise ValueError("Zawartość pliku nie pasuje do rozszerzenia")
+        metadata = probe(temporary, suffix)
     asset = uuid.uuid4().hex
     path = root / "media" / f"{asset}.{suffix}"
     record = dict(asset=asset, type=FORMATS[suffix][0], format=suffix, size=temporary.stat().st_size,

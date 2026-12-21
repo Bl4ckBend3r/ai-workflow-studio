@@ -66,5 +66,13 @@ edges without them are resolved to the pre-typed behaviour, so saved workflows s
 A step result lists artifacts: id, type, format, metadata, node and a path relative to the data directory. Pass-through
 blocks forward references, not copies. Paths outside runs/ and media/ are refused.
 Storyboard deterministically writes storyboard.json (scenes) and timeline.json (start, end, duration). No model is used.
+
+## Reel Production Engine 0.3
+
+The `reel` block consumes the storyboard timeline and connected media artifacts. A placement identifies a scene, role and connected source block. Its start and end are relative to the scene and its offset is relative to the source file. The compiler checks the storyboard clock, trims cues and rounds scene lengths up to whole frames. FFprobe measures speech and media lengths. Automatic synchronization can extend a scene to fit speech.
+
+The engine stages media using FFmpeg with an allowlisted demuxer and generated file names. HyperFrames renders fixed templates in a sandboxed Chrome process. Scene text and captions are HTML-escaped. The cache key covers scene visuals and timings, source hashes, output size and frame rate, preset and tool versions. Cache entries are verified and published atomically. FFmpeg assembles cached video, adds transitions without reducing the total duration, mixes audio and writes the MP4. FFprobe verifies the final dimensions, codecs, frame rate and duration.
+
+The run publishes the video, measured timeline, rendered subtitle cues and mixed audio through the existing artifact API. The scene cache is local to `studio-data/cache/reel-v3/`. The final assembly and voice synthesis run again on retry. Legacy workflows continue through their original adapters.
 POST /api/media accepts a raw application/octet-stream body with an X-Filename header. It checks the extension allowlist,
 size, signature and FFprobe result with a fixed demuxer, then stores the file under a generated name in media/.

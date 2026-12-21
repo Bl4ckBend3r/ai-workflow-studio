@@ -1,0 +1,422 @@
+"""Reel Production Engine: compile typed inputs, render cached scenes and assemble the MP4."""
+import hashlib
+import json
+import math
+import os
+import shutil
+import tempfile
+from collections import defaultdict
+from fractions import Fraction
+from pathlib import Path
+from threading import Lock
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from backend import artifacts, media, narration, reel_audio, reel_visual, storyboard
+from backend.processes import Cancelled, check_cancelled, run_command
+
+SECONDS = Annotated[float, Field(ge=0, le=600, allow_inf_nan=False)]
+TRANSITIONS = {"fade": "fadeblack", "slide": "slideleft", "zoom": "zoomin", "crossfade": "fade"}
+ROLE_TYPES = {"image": "image", "video": "video", "voice": "audio", "music": "audio",
+              "effect": "audio", "subtitles": "subtitles", "words": "json"}
+CACHE_LOCKS = [Lock() for _ in range(32)]
+
+
+class Placement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scene: int = Field(ge=1, le=60, strict=True)
+    role: Literal["image", "video", "text", "voice", "music", "effect", "subtitles", "words"]
+    source: str = Field(default="", pattern=r"^[a-zA-Z0-9_-]{0,80}$")
+    text: str = Field(default="", max_length=500)
+    start: SECONDS = 0
+    end: SECONDS | None = None
+    offset: SECONDS = 0
+    gain: float = Field(default=1, ge=0, le=3, allow_inf_nan=False)
+    fadeIn: SECONDS = 0
+    fadeOut: SECONDS = 0
+
+    @model_validator(mode="after")
+    def valid_bounds(self):
+        if self.end is not None and self.end <= self.start:
+            raise ValueError("Koniec warstwy musi wypadać po początku")
+        if self.end is not None and self.fadeIn + self.fadeOut > self.end - self.start + 1e-8:
+            raise ValueError("Narastanie i zanikanie przekraczają czas warstwy")
+        return self
+
+
+class SubtitleStyle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    font: Literal["Arial", "Georgia", "Consolas", "Verdana"] = "Arial"
+    color: str = Field(default="#ffffff", pattern=r"^#[0-9A-Fa-f]{6}$")
+    size: float = Field(default=5, ge=2, le=12, allow_inf_nan=False)
+    position: Literal["bottom", "center", "top"] = "bottom"
+    outline: float = Field(default=0.36, ge=0, le=1, allow_inf_nan=False)
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preset: Literal["cinematic", "kinetic", "documentary", "data", "product"] = "cinematic"
+    format: Literal["9:16", "16:9", "1:1"] = "9:16"
+    resolution: Literal[360, 720, 1080] = 720
+    fps: Literal[24, 25, 30, 60] = 30
+    transition: Literal["preset", "cut", "fade", "slide", "zoom", "crossfade"] = "preset"
+    camera: Literal["preset", "static", "pan", "zoom", "ken-burns"] = "preset"
+    voice: Literal["none", "pl-PL", "en-US"] = "none"
+    voiceGain: float = Field(default=1, ge=0, le=3, allow_inf_nan=False)
+    syncNarration: bool = True
+    ducking: bool = True
+    subtitles: bool = True
+    captionStyle: SubtitleStyle = Field(default_factory=SubtitleStyle)
+    placements: list[Placement] = Field(default_factory=list, max_length=120)
+
+
+def dimensions(settings):
+    short = settings.resolution
+    long = short * 16 // 9
+    return {"9:16": (short, long), "16:9": (long, short), "1:1": (short, short)}[settings.format]
+
+
+def read_json(path: Path):
+    if path.stat().st_size > 2_000_000:
+        raise ValueError("Plik osi czasu lub napisów przekracza 2 MB")
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def timeline(board, clock=None):
+    if not isinstance(board, dict) or board.get("version") != 1:
+        raise ValueError("Podłącz storyboard w wersji 1")
+    entries = board.get("scenes")
+    scenes = storyboard.scenes_of(entries)
+    scene_ids = [entry.get("id") for entry in entries]
+    if scene_ids != [f"scene-{index:02}" for index in range(1, len(scenes)+1)]:
+        raise ValueError("Identyfikatory scen storyboardu są niespójne")
+    if clock is None:
+        return scenes
+    _, expected = storyboard.build(entries, "")
+    if clock != expected:
+        raise ValueError("Storyboard i oś czasu mają różne sceny lub czasy")
+    return scenes
+
+
+def probe(path, ffprobe):
+    return json.loads(run_command(
+        [ffprobe, "-v", "error", "-protocol_whitelist", "file",
+         "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate,duration:format=duration",
+         "-of", "json", str(path)], path.parent, timeout=30,
+    ))
+
+
+def length_of(info, kind):
+    stream = next((s for s in info.get("streams", []) if s.get("codec_type") == kind), None)
+    if not stream:
+        raise ValueError(f"Plik nie ma ścieżki typu {kind}")
+    duration = float(stream.get("duration") or info.get("format", {}).get("duration", 0))
+    if not math.isfinite(duration) or not duration > 0:
+        raise ValueError("Nie można ustalić czasu pliku w FFprobe")
+    return duration
+
+
+def local_asset(root, item):
+    path = artifacts.locate(root, item)
+    if item["type"] in ("image", "video", "audio"):
+        suffix = path.suffix[1:]
+        with path.open("rb") as file:
+            if suffix not in media.SIGNATURES or not media.SIGNATURES[suffix][1](file.read(16)):
+                raise ValueError(f"Nieprawidłowy plik źródłowy bloku {item['node']}")
+    return path
+
+
+def compile_scenes(settings, scenes, inputs, root, ffprobe, folder):
+    by_source, assigned, descriptors = defaultdict(list), defaultdict(list), {}
+    for _, item in inputs:
+        by_source[item["node"]].append(item)
+    for placement in settings.placements:
+        if placement.scene > len(scenes):
+            raise ValueError(f"Nie ma sceny {placement.scene}")
+        layer = placement.model_dump(exclude={"scene", "source"})
+        if placement.role == "text":
+            if placement.source or not placement.text.strip():
+                raise ValueError("Warstwa tekstu wymaga treści")
+        else:
+            group = [item for item in by_source[placement.source] if item["type"] == ROLE_TYPES[placement.role]]
+            if placement.role == "words":
+                group = [item for item in group if item["filename"].endswith("words.json")]
+                if not group:
+                    group = [item for item in by_source[placement.source] if item["type"] == "json"
+                             and item["filename"] != "storyboard.json"]
+            if len(group) != 1:
+                raise ValueError(f"Scena {placement.scene}: podłącz jeden artefakt typu {placement.role} z bloku {placement.source}")
+            layer["path"] = local_asset(root, group[0])
+            layer["node"] = placement.source
+            if placement.role in {"video", "voice", "music", "effect"}:
+                path = layer["path"]
+                if path not in descriptors:
+                    descriptors[path] = media.probe(path, path.suffix[1:])
+                    # media.probe uses an allowlisted demuxer and FFprobe.
+                info = descriptors[path]
+                track = "video" if placement.role == "video" else "audio"
+                layer["length"] = length_of(info, track)
+        assigned[placement.scene].append(layer)
+
+    if settings.voice != "none":
+        missing = [i for i in range(1, len(scenes)+1) if not any(x["role"]=="voice" for x in assigned[i])]
+        if missing:
+            speeches = narration.synthesize(folder, [scenes[i-1].text for i in missing], settings.voice)
+            for i, path in zip(missing, speeches):
+                assigned[i].append(dict(role="voice", start=0, end=None, offset=0, gain=1,
+                                        fadeIn=0, fadeOut=0, path=path, length=length_of(probe(path, ffprobe), "audio")))
+    preset = reel_visual.PRESETS[settings.preset]
+    camera = preset.camera if settings.camera == "preset" else settings.camera
+    output = []
+    for i, scene in enumerate(scenes, 1):
+        layers = assigned[i]
+        duration = scene.duration
+        for layer in layers:
+            if layer["role"] == "voice" and layer["end"] is None:
+                voice_end = layer["start"] + layer["length"] - layer["offset"]
+                if settings.syncNarration:
+                    duration = max(duration, voice_end)
+        frames = math.ceil(duration * settings.fps - 1e-8)
+        duration = frames / settings.fps
+        if duration > 90:
+            raise ValueError(f"Scena {i}: narracja może wydłużyć scenę najwyżej do 90 s")
+        captions, words = [], []
+        final_layers = []
+        explicit_captions = any(x["role"]=="subtitles" for x in layers)
+        for layer in layers:
+            start, end = layer["start"], layer["end"]
+            natural = layer.get("length")
+            if natural is not None and layer["offset"] >= natural:
+                raise ValueError(f"Scena {i}: przesunięcie przekracza długość pliku")
+            if end is None:
+                end = duration if natural is None else min(duration, start + natural - layer["offset"])
+            if not start < end <= duration + 1e-8:
+                raise ValueError(f"Scena {i}: warstwa wykracza poza czas sceny")
+            if natural is not None and end-start > natural-layer["offset"]+0.001:
+                raise ValueError(f"Scena {i}: warstwa jest dłuższa niż nagranie")
+            if layer["fadeIn"] + layer["fadeOut"] > end-start + 1e-8:
+                raise ValueError(f"Scena {i}: zanikanie jest dłuższe niż warstwa")
+            layer["end"] = end
+            if layer["role"] == "voice":
+                layer["gain"] *= settings.voiceGain
+            if layer["role"] == "subtitles":
+                if layer["path"].stat().st_size > 2_000_000:
+                    raise ValueError("Plik SRT przekracza 2 MB")
+                cues = reel_audio.parse_srt(layer["path"].read_text(encoding="utf-8-sig"))
+                captions.extend(reel_audio.local_cues(cues, start, end, layer["offset"]))
+            elif layer["role"] == "words":
+                if layer["path"].stat().st_size > 2_000_000:
+                    raise ValueError("Plik znaczników przekracza 2 MB")
+                words.extend(reel_audio.local_cues(reel_audio.parse_words(layer["path"]), start, end, layer["offset"]))
+            else:
+                final_layers.append(layer)
+        if not any(layer["role"] == "text" for layer in layers):
+            final_layers.append(dict(role="text", start=0, end=duration, text=scene.text))
+        if settings.subtitles and not explicit_captions:
+            spoken = [layer for layer in final_layers if layer["role"] == "voice"]
+            if spoken:
+                captions = [dict(start=min(x["start"] for x in spoken), end=max(x["end"] for x in spoken), text=scene.text)]
+            elif words:
+                captions = [dict(start=min(w["start"] for w in words), end=max(w["end"] for w in words),
+                                 text=" ".join(w["text"] for w in words))]
+        if not settings.subtitles:
+            captions = []
+        for cue in captions:
+            cue["words"] = [w for w in words if cue["start"] <= w["start"] < cue["end"]]
+        output.append(dict(scene=i, duration=duration, frames=frames, camera=camera,
+                           captions=sorted(captions,key=lambda cue:cue["start"]), layers=final_layers))
+    if sum(s["duration"] for s in output) > storyboard.MAX_SECONDS:
+        raise ValueError("Gotowa rolka przekracza 600 s")
+    return output
+
+
+def fingerprint(path, known):
+    if path not in known:
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            while chunk := file.read(1024 * 1024):
+                check_cancelled()
+                digest.update(chunk)
+        known[path] = digest.hexdigest()
+    return known[path]
+
+
+def scene_key(scene, settings, versions, known):
+    visual = [{**{k:v for k,v in layer.items() if k not in ("path","node","length")},
+               **({"digest":fingerprint(layer["path"],known)} if layer.get("path") else {})}
+              for layer in scene["layers"] if layer["role"] in {"video","image","text"}]
+    config = dict(layers=visual, duration=scene["duration"], camera=scene["camera"],
+                  captions=scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
+                  size=dimensions(settings), fps=settings.fps, tools=versions)
+    return hashlib.sha256(json.dumps(config,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def stage_visuals(scene, directory, ffmpeg, settings):
+    layers = []
+    for layer in scene["layers"]:
+        role = layer["role"]
+        if role not in {"image","video","text"}:
+            continue
+        if role == "text":
+            layers.append(layer)
+            continue
+        source = layer["path"]
+        extension = "png" if role == "image" else "mp4"
+        name = f"visual-{len(layers):02}.{extension}"
+        args = [ffmpeg,"-v","error","-y","-protocol_whitelist","file","-f",media.SIGNATURES[source.suffix[1:]][0],
+                "-i",str(source),"-map","0:v:0","-an","-map_metadata","-1"]
+        # Canonical browser-readable files and local, generated names.
+        width, height = dimensions(settings)
+        scale = f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+        if role == "video":
+            args += ["-ss",str(layer["offset"]),"-t",str(layer["end"]-layer["start"]),
+                     "-vf",f"{scale},fps={settings.fps},format=yuv420p",
+                     "-c:v","libx264","-preset","veryfast","-movflags","+faststart"]
+        else:
+            args += ["-vf",scale,"-frames:v","1","-c:v","png"]
+        run_command(args+[name], directory, timeout=180)
+        layers.append(dict(layer,file=name))
+    return dict(scene,layers=layers)
+
+
+def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
+    known, clips, hits = {}, [], 0
+    cachedir.mkdir(parents=True, exist_ok=True)
+    for scene in scenes:
+        check_cancelled()
+        key = scene_key(scene, settings, versions, known)
+        target = cachedir / (key+".mp4")
+        with CACHE_LOCKS[int(key[:2],16)%len(CACHE_LOCKS)]:
+            check_cancelled()
+            valid = target.is_file() and target.resolve()==target and target.stat().st_size
+            if valid:
+                try:
+                    verify_video(target, tools["ffprobe"], settings, scene["duration"], False)
+                except Cancelled:
+                    raise
+                except (ValueError, StopIteration, KeyError, RuntimeError):
+                    valid = False
+            if valid:
+                hits += 1
+            else:
+                with tempfile.TemporaryDirectory(dir=cachedir) as temporary:
+                    working = Path(temporary)
+                    staged = stage_visuals(scene, working, tools["ffmpeg"], settings)
+                    source = reel_visual.composition(staged, *dimensions(settings),
+                                                    reel_visual.PRESETS[settings.preset], settings.captionStyle)
+                    (working/"index.html").write_text(source, encoding="utf-8")
+                    args = [tools["hyperframes"],"render",".","--fps",str(settings.fps),
+                            "--workers","1","--output","scene.mp4"]
+                    if settings.resolution == 360:
+                        args.extend(["--quality","draft"])
+                    run_command(args, working, env=env, timeout=420)
+                    output = working/"scene.mp4"
+                    verify_video(output, tools["ffprobe"], settings, scene["duration"], False)
+                    output.replace(target)
+        clip = folder/f"clip-{scene['scene']:02}.mp4"
+        clip.unlink(missing_ok=True)
+        try:
+            os.link(target, clip)
+        except OSError:
+            shutil.copyfile(target, clip)
+        clips.append(clip)
+    return clips, hits
+
+
+def verify_video(path, ffprobe, settings, duration, audio):
+    result = probe(path, ffprobe)
+    stream = next(s for s in result["streams"] if s["codec_type"]=="video")
+    if (stream["width"],stream["height"]) != dimensions(settings):
+        raise ValueError("FFprobe: wynik ma niewłaściwą rozdzielczość")
+    if (stream["codec_name"] != "h264" or Fraction(stream["r_frame_rate"]) != settings.fps
+            or abs(length_of(result,"video")-duration) > 1/settings.fps + 0.005):
+        raise ValueError("FFprobe: niezgodny kodek, klatkaż lub długość filmu")
+    if audio and (abs(length_of(result,"audio")-duration)>0.12
+                  or not any(s.get("codec_name")=="aac" for s in result["streams"])):
+        raise ValueError("FFprobe: niezgodna długość lub format audio")
+    return result
+
+
+def assemble(folder, clips, scenes, settings, audio, ffmpeg):
+    transition = settings.transition
+    if transition == "preset":
+        transition = reel_visual.PRESETS[settings.preset].transition
+    base = [ffmpeg,"-v","error","-y"]
+    if transition == "cut" or len(clips)==1:
+        (folder/"clips.txt").write_text("".join(f"file '{p.name}'\n" for p in clips), encoding="ascii")
+        inputs = ["-f","concat","-safe","1","-i","clips.txt"]
+        video_filter, video_map, audio_index = [], ["-map","0:v:0","-c:v","copy"], 1
+    else:
+        inputs, filters, cumulative = [], [], 0
+        for i, clip in enumerate(clips):
+            inputs += ["-i",clip.name]
+            filters.append(f"[{i}:v:0]settb=AVTB,setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{i}]")
+        current = "v0"
+        for i, (previous, following) in enumerate(zip(scenes,scenes[1:]),1):
+            fade_frames = min(round(settings.fps*0.33), following["frames"]//2, previous["frames"]//2)
+            fade = fade_frames/settings.fps
+            cumulative += previous["duration"]
+            filters.extend([f"[{current}]tpad=stop_mode=clone:stop={fade_frames}[pad{i}]",
+                            f"[pad{i}][v{i}]xfade=transition={TRANSITIONS[transition]}:"
+                            f"duration={fade:.9f}:offset={cumulative:.9f}[join{i}]"])
+            current = f"join{i}"
+        video_filter = ["-filter_complex_threads","1","-filter_complex",";".join(filters)]
+        video_map = ["-map",f"[{current}]","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p"]
+        audio_index = len(clips)
+    audio_args = ["-map",f"{audio_index}:a:0","-c:a","aac"] if audio else ["-an"]
+    if audio:
+        inputs.extend(["-i", audio.name])
+    run_command(base+inputs+video_filter+video_map+audio_args+
+                ["-t",f"{sum(s['duration'] for s in scenes):.9f}","-movflags","+faststart","video.mp4"],
+                folder, timeout=420)
+
+
+def render(settings, received, root, folder):
+    inputs = [(t,item) for t,item in received if t in ("timeline","json")]
+    boards = [item for _,item in inputs if item["filename"]=="storyboard.json"]
+    clocks = [item for t,item in inputs if t=="timeline" and item["type"]=="timeline"]
+    if not boards and len(clocks)==1:
+        boardpath = local_asset(root, clocks[0]).with_name("storyboard.json")
+        # A timeline and its storyboard are sibling outputs of the same block.
+        boardpath = artifacts.locate(root, dict(clocks[0], path=boardpath.relative_to(root).as_posix()))
+    elif len(boards)==1:
+        boardpath = local_asset(root,boards[0])
+    else:
+        raise ValueError("Podłącz jedną oś czasu bloku Storyboard")
+    if len(clocks)>1:
+        raise ValueError("Podłącz tylko jedną oś czasu")
+    scenes = timeline(read_json(boardpath), read_json(local_asset(root,clocks[0])) if clocks else None)
+    tools = {name:shutil.which(name) for name in ("ffmpeg","ffprobe","hyperframes")}
+    browser = Path(os.getenv("HYPERFRAMES_BROWSER_PATH",""))
+    if not all(tools.values()) or not browser.is_file():
+        raise ValueError("Produkcja rolki wymaga HyperFrames, FFmpeg, FFprobe i lokalnego Chrome")
+    env = dict(os.environ,HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
+    versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{})}
+    versions["hyperframes"] = run_command([tools["hyperframes"],"--version"],folder,env=env,timeout=15)
+    for name in ("ffmpeg","ffprobe"):
+        versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
+    versions["browser"] = (browser.stat().st_size, browser.stat().st_mtime_ns)
+    compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder)
+    clips, hits = render_scenes(folder,root/"cache"/"reel-v3",compiled,settings,tools,versions,env)
+    audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking)
+    assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
+    duration = sum(s["duration"] for s in compiled)
+    info = verify_video(folder/"video.mp4",tools["ffprobe"],settings,duration,audio is not None)
+    info.update(cacheHits=hits, scenes=len(compiled), quality="preview" if settings.resolution==360 else "final")
+    clips, start = [], 0
+    for scene in compiled:
+        end = start+scene["duration"]
+        layers = [{k:v for k,v in x.items() if k not in ("path","length")} for x in scene["layers"]]
+        clips.append(dict(scene=f"scene-{scene['scene']:02}",start=start,end=end,duration=scene["duration"],layers=layers))
+        start = end
+    chart = dict(version=1, duration=start, tracks=[dict(type="scenes",clips=clips)])
+    chart_path = folder/"reel-timeline.json"
+    chart_path.write_text(json.dumps(chart,ensure_ascii=False,indent=2),encoding="utf-8")
+    outputs = [(chart_path,"timeline",None)]
+    srt = folder/"captions.srt"
+    if reel_audio.write_srt(compiled,srt):
+        outputs.append((srt,"subtitles",None))
+    if audio:
+        outputs.append((audio,"audio",None))
+    return info, outputs

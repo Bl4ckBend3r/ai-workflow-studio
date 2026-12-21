@@ -28,12 +28,12 @@ try {
 """
 
 
-def windows_speech(folder: Path, lines: list[str], culture: str, duration: int, ffmpeg: str):
+def synthesize(folder: Path, lines: list[str], culture: str) -> list[Path]:
     if os.name != "nt":
         raise ValueError("Lektor systemowy wymaga Windows")
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     audio = folder / "narration"
-    audio.mkdir(exist_ok=True)
+    audio.mkdir(parents=True, exist_ok=True)
     (audio / "voice.txt").write_text(culture, encoding="utf-8")
     files = [audio / f"scene-{index:02}.txt" for index in range(len(lines))]
     for path, text in zip(files, lines):
@@ -48,11 +48,14 @@ def windows_speech(folder: Path, lines: list[str], culture: str, duration: int, 
         raise
     except RuntimeError as error:
         raise ValueError(f"Nie udało się użyć głosu {culture}. Sprawdź głosy systemowe w Windows.") from error
+    return [path.with_suffix(".wav") for path in files]
 
+
+def windows_speech(folder: Path, lines: list[str], culture: str, duration: int, ffmpeg: str):
+    files = synthesize(folder, lines, culture)
     scene_length = duration / len(lines)
     inputs, filters, outputs = [], [], []
-    for index, path in enumerate(files):
-        speech = path.with_suffix(".wav")
+    for index, speech in enumerate(files):
         with wave.open(str(speech), "rb") as wav:
             length = wav.getnframes() / wav.getframerate()
         speed = max(1.0, length / scene_length)
