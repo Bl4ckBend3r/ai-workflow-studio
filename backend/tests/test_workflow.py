@@ -69,6 +69,39 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreater(abs(frames[1]-frames[4]),20)
         self.assertIn(b"index.html",client.get("/api/archive?project=true&run_id="+rid).content)
 
+    def test_control(self):
+        def start(*k):
+            return client.post("/api/runs",json={"workflow":wf(*k),"mode":"execute"}).json()["id"]
+        rid=start("brief","approval","output")
+        wait_for(rid,("waiting",))
+        self.assertEqual(client.post("/api/runs/"+rid+"/cancel",json={}).json()["status"],"cancelled")
+        self.assertEqual(client.post("/api/runs/"+rid+"/decision",json={"approve":True}).status_code,409)
+        from unittest.mock import patch
+        with patch("backend.main.film.soundtrack",side_effect=ValueError("test")):
+            rid=start("brief","audio")
+            failed=wait_for(rid)
+        self.assertEqual(failed["status"],"failed")
+        client.post("/api/runs/"+rid+"/retry",json={})
+        done=wait_for(rid)
+        self.assertEqual(done["status"],"done")
+        self.assertEqual(done["steps"]["n0"],failed["steps"]["n0"])
+        self.assertTrue(client.get(done["steps"]["n1"]["result"]["url"]).content.startswith(b"RIFF"))
+
+    def test_connections(self):
+        for k in [("brief","transcribe"),("output","file"),("unknown",)]:
+            self.assertEqual(client.post("/api/runs",json={"workflow":wf(*k)}).status_code,422)
+        data=wf("brief","condition","export")
+        data["nodes"][1]["data"]["text"]="missing"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        self.assertEqual(wait_for(rid)["steps"]["n2"]["state"],"skipped")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"),"FFmpeg unavailable")
+    def test_png(self):
+        rid=client.post("/api/runs",json={"workflow":wf("brief","image"),"mode":"execute"}).json()["id"]
+        r=wait_for(rid)
+        self.assertEqual(r["status"],"done",r.get("error"))
+        self.assertIn(b"PNG",client.get(r["steps"]["n1"]["result"]["url"]).content[:8])
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)

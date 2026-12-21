@@ -42,3 +42,8 @@ Secret detection is heuristic. Keep sensitive content out of prompts and media.
 HyperFrames 0.10.51 runs a fixed HTML timeline with escaped scene titles, one worker and required Chrome sandbox.
 Set HYPERFRAMES_BROWSER_PATH to a local Chrome executable. Set TEST_HF=1 to run the optional two-scene test.
 FFmpeg mixes optional generated PCM audio. FFprobe records output streams.
+
+## Execution controls
+The UI polls snapshots. Cancel suppresses subsequent steps after an in-flight call returns.
+Retries reuse local completed steps. External agents require a new run. Conditions skip dependent branches on mismatch.
+File input embeds UTF-8 text. Media transcription accepts a direct video or audio predecessor.

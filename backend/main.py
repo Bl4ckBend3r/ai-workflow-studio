@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"brief", "agent", "approval", "video", "output"}
+KINDS = {"file","image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -78,13 +78,20 @@ def validate(w: Workflow) -> list[str]:
         data = node.get("data")
         if not isinstance(nid, str) or not ID.fullmatch(nid) or nid in ids or not isinstance(data, dict):
             raise ValueError("Invalid or duplicated node ID/data")
-        if data.get("kind") not in KINDS:
+        if not isinstance(data.get("kind"),str) or data["kind"] not in KINDS:
             raise ValueError("Unknown node type")
-        if data.get("kind") == "agent" and data.get("provider", "manual") not in PROVIDERS:
+        if data.get("kind") == "agent" and str(data.get("provider", "manual")) not in PROVIDERS:
             raise ValueError("Unknown AI provider")
         if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 12000:
             raise ValueError("Invalid node text (max 12000 characters)")
-        ids.add(nid)
+        if nid.lower() in ids or Path(nid).is_reserved() or nid.lower() in {"constructor","prototype","__proto__"}:
+            raise ValueError("Zarezerwowany lub powtórzony identyfikator")
+        if not isinstance(data.get("label",""),str) or not isinstance(node.get("position",{}),dict):
+            raise ValueError("Niepoprawna nazwa lub pozycja")
+        if data["kind"]=="video" and data.get("engine")=="hyperframes":
+            film.composition(film.Film.model_validate(data))
+        ids.add(nid.lower())
+    ids = {n["id"] for n in w.nodes}
     if not ids:
         raise ValueError("Add at least one node")
     adjacency = {x: [] for x in ids}
@@ -93,7 +100,10 @@ def validate(w: Workflow) -> list[str]:
     for e in w.edges:
         a, b = e.get("source"), e.get("target")
         if not isinstance(a, str) or not isinstance(b, str) or a not in ids or b not in ids or a == b or (a, b) in seen_edges:
-            raise ValueError("Invalid or duplicate connection")
+            raise ValueError("Nieprawidłowe lub powtórzone połączenie")
+        kinds = {n["id"]:n["data"]["kind"] for n in w.nodes}
+        if kinds[b] in {"brief","file"} or (kinds[b]=="transcribe" and kinds[a] not in {"audio","video"}):
+            raise ValueError("Niezgodne porty wejściowe")
         seen_edges.add((a, b)); adjacency[a].append(b); indegree[b] += 1
     queue = deque(n["id"] for n in w.nodes if indegree[n["id"]] == 0)
     order = []
@@ -103,7 +113,10 @@ def validate(w: Workflow) -> list[str]:
             indegree[b] -= 1
             if not indegree[b]: queue.append(b)
     if len(order) != len(ids):
-        raise ValueError("Workflow contains a cycle")
+        raise ValueError("Graf zawiera cykl")
+    for n in w.nodes:
+        if n["data"]["kind"] in {"condition","edit","transcribe","export"} and not any(e["target"]==n["id"] for e in w.edges):
+            raise ValueError("Podłącz dane wejściowe do bloku "+n["id"])
     return order
 
 @app.get("/api/health")
@@ -143,6 +156,10 @@ LOCK = threading.RLock()
 
 
 def checkpoint(run):
+    event = [run["status"],run["position"]]
+    log = run.setdefault("events",[])
+    if not log or log[-1][1:]!=event:
+        log.append([time.time(),*event])
     snapshot = {k:v for k,v in run.items() if k != "allow_external_ai"}
     with closing(sqlite3.connect(DB)) as db, db:
         db.execute("INSERT OR REPLACE INTO runs VALUES (?,?)", (run["id"], json.dumps(snapshot)))
@@ -183,7 +200,7 @@ def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, tim
 
 
 def run_agent(provider: str, prompt: str, folder: Path):
-    if provider == "manual": return {"text": prompt, "note": "Manual prompt prepared; no external model called."}
+    if provider == "manual": return {"text": prompt, "note": "Przygotowano prompt bez użycia modelu."}
     binary = shutil.which(provider)
     if not binary: raise RuntimeError(f"{provider} CLI not found; configure it first")
     if provider == "claude":
@@ -232,15 +249,61 @@ def advance(run_id: str):
         while run["position"] < len(run["order"]):
             nid = run["order"][run["position"]]
             data = nodes[nid]["data"]; kind = data["kind"]
-            with LOCK: run["steps"][nid] = {"state":"running"}; run["status"] = "running"; checkpoint(run)
+            with LOCK:
+                if run["status"]=="cancelled":
+                    return
+                run["steps"][nid] = {"state":"running"}
+                run["status"] = "running"
+                checkpoint(run)
             incoming = [run["steps"][e["source"]].get("result",{}).get("text","") for e in workflow["edges"] if e["target"] == nid]
-            previous = "\n".join(v for v in incoming if v)
+            previous = "\n".join(v for v in incoming if v)[:24000]
+            parents = [run["steps"][e["source"]] for e in workflow["edges"] if e["target"]==nid]
+            if any(p["state"]=="skipped" or p.get("result",{}).get("stop") for p in parents):
+                with LOCK:
+                    run["steps"][nid]={"state":"skipped"}
+                    run["position"]+=1
+                    checkpoint(run)
+                continue
             if run["mode"] == "preview":
-                result = {"text": data.get("text", "") or previous, "note": f"Simulation: {kind}; no tools, network or video render used."}
-            elif kind == "brief": result = {"text":data.get("text", "")}
+                result = {"text": data.get("text", "") or previous, "note": f"Symulacja bloku {kind} bez uruchamiania narzędzi."}
+            elif kind in ("brief","file"): result = {"text":data.get("text", "")}
+            elif kind == "condition":
+                match = data.get("text","") in previous
+                result = dict(text=previous,stop=not match,note="Warunek spełniony" if match else "Pominięto gałąź")
+            elif kind == "edit":
+                result = dict(text="\n".join([x for x in [previous,data.get("text")] if x]))
+            elif kind in {"image","audio"}:
+                folder = DATA/"runs"/run_id/nid
+                folder.mkdir(parents=True,exist_ok=True)
+                caption = (data.get("text") or previous or "Studio")[:60]
+                if kind=="image":
+                    binary = shutil.which("ffmpeg")
+                    if not binary:
+                        raise ValueError("Dodaj FFmpeg do PATH")
+                    (folder/"caption.txt").write_text(caption,encoding="utf-8")
+                    subprocess_checked([binary,"-v","error","-y","-f","lavfi","-i","color=c=0x172241:s=1280x720",
+                        "-vf","drawtext=textfile=caption.txt:expansion=none:fontcolor=white:fontsize=32:x=(w-tw)/2:y=(h-th)/2",
+                        "-frames:v","1","image.png"],folder)
+                    result=dict(filename="image.png",text=caption,metadata=dict(streams=[dict(width=1280,height=720)]))
+                else:
+                    film.soundtrack(folder/"sound.wav",film.Film(scenes=1,duration=4,text="Audio",music=True))
+                    result=dict(filename="sound.wav",text="Melodia 4 s")
+            elif kind == "transcribe":
+                binary=shutil.which("whisper")
+                model=Path.home()/".cache"/"whisper"/"base.pt"
+                if not binary or not model.is_file():
+                    raise ValueError("Wymagany Whisper CLI i lokalny model base.pt")
+                source=next(e["source"] for e in workflow["edges"] if e["target"]==nid)
+                media=registered(run,source)
+                folder=DATA/"runs"/run_id/nid
+                folder.mkdir(parents=True,exist_ok=True)
+                subprocess_checked([binary,str(media),"--model",str(model),"--output_format","txt",
+                                    "--language","pl","--fp16","False"],folder,timeout=300)
+                result=dict(text=(folder/(media.stem+".txt")).read_text(encoding="utf-8")[:24000])
             elif kind == "approval":
                 with LOCK:
-                    run["steps"][nid] = {"state":"waiting", "result":{"text":previous, "note":"Waiting for explicit approval"}}
+                    if run["status"]=="cancelled": return
+                    run["steps"][nid] = {"state":"waiting", "result":{"text":previous, "note":"Wymagana akceptacja"}}
                     run["status"] = "waiting"; run["waiting_node"] = nid; checkpoint(run)
                 return
             elif kind == "agent":
@@ -252,7 +315,7 @@ def advance(run_id: str):
             elif kind == "video":
                 folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
                 result = render_video(data,previous,folder,run_id,nid)
-            else: result = {"text":previous,"note":"Workflow output collected"}
+            else: result = {"text":previous,"note":"Zebrano tekst"}
             if run["mode"] == "execute":
                 folder = DATA / "runs" / run_id / nid
                 folder.mkdir(parents=True, exist_ok=True)
@@ -263,10 +326,15 @@ def advance(run_id: str):
                 result.update(filename=filename, size=path.stat().st_size, created=path.stat().st_mtime,
                               url=f"/api/runs/{run_id}/artifacts/{nid}")
             with LOCK:
-                run["steps"][nid] = {"state":"done", "result":result}; run["position"] += 1; checkpoint(run)
-        with LOCK: run["status"] = "done"; run["finished"] = time.time(); checkpoint(run)
+                if run["status"]=="cancelled": return
+                run["steps"][nid] = {"state":"done", "input":previous, "result":result}; run["position"] += 1; checkpoint(run)
+        with LOCK:
+            if run["status"]!="cancelled":
+                run.update(status="done",finished=time.time())
+                checkpoint(run)
     except Exception as e:
         with LOCK:
+            if run["status"]=="cancelled": return
             run["status"] = "failed"; run["error"] = str(e)[:2500]
             if run["position"] < len(run["order"]): run["steps"][run["order"][run["position"]]] = {"state":"failed", "error":run["error"]}
 
@@ -290,6 +358,36 @@ def get_run(run_id: str):
     with LOCK:
         if run_id not in RUNS: raise HTTPException(404,"Run not found")
         return public_run(RUNS[run_id])
+
+@app.post("/api/runs/{run_id}/cancel")
+def cancel(run_id: str):
+    with LOCK:
+        run=RUNS.get(run_id)
+        if not run or run["status"] not in ("waiting","running","queued"):
+            raise HTTPException(409,"Brak aktywnego wykonania")
+        run.update(status="cancelled",finished=time.time())
+        for step in run["steps"].values():
+            if step["state"] in ("running","waiting"):
+                step["state"]="cancelled"
+        checkpoint(run)
+        return public_run(run)
+
+
+@app.post("/api/runs/{run_id}/retry")
+def retry(run_id: str):
+    with LOCK:
+        run=RUNS.get(run_id)
+        if not run or run["status"]!="failed" or run["position"]>=len(run["order"]):
+            raise HTTPException(409,"Nie można wznowić")
+        if any(n["data"]["kind"]=="agent" and n["data"].get("provider","manual")!="manual"
+               for n in run["workflow"]["nodes"]):
+            raise HTTPException(409,"Agent zewnętrzny wymaga nowego uruchomienia i zgody")
+        run.pop("error",None)
+        run.update(status="queued")
+        checkpoint(run)
+    threading.Thread(target=advance,args=(run_id,),daemon=True).start()
+    return {"status":"queued"}
+
 
 @app.post("/api/runs/{run_id}/decision")
 def decide(run_id: str, decision: Decision):

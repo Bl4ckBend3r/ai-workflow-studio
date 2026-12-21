@@ -14,3 +14,12 @@
 .sample.dawn{background-color:#953354}
 .topbar nav{overflow-x:auto;white-space:nowrap;min-width:0}
 .topbar nav button{padding:9px}
+
+.topbar{height:auto;min-height:66px;gap:14px;flex-wrap:wrap;padding:10px 18px}
+.topbar nav{order:3;flex:1 0 100%;max-width:100%;font-size:13px}
+.topbar .brand{min-width:0}
+progress{accent-color:#a48bff;width:100%;height:8px;margin:12px 0}
+.info-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto}
+.info-panel summary{margin:12px 0;cursor:pointer}
+.info-panel button{margin:4px}
+@media(max-width:760px){.inspector{top:190px}}
