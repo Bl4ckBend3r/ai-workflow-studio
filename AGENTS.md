@@ -1,5 +1,10 @@
 # AI Workflow Studio – project instructions
 
+## Graphify
+- Before analyzing code, query the local graph with `graphify query "symbol or question"`. Use focused follow-up queries and read only relevant source sections to verify details.
+- From the repository root, run `graphify extract . --code-only` if missing or stale and after code changes. Reuse the manifest for incremental updates. Never use semantic extraction or paid APIs for indexing.
+- Respect `.graphifyignore`. Exclude any additional files containing credentials before indexing. Keep graphify-out/ and caches local and untracked.
+
 ## Product intent
 Build a local-first, provider-neutral graphical workflow studio. Preserve compatibility with Windows PowerShell, Python 3.12+, and Node.js 22.19+. The first vertical is video creation; reuse the graph engine for other domains.
 
