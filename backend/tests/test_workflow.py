@@ -121,6 +121,28 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("cpu",client.get("/api/system").json())
         self.assertTrue(all("missing" in t for t in client.get("/api/tools").json()))
 
+    def test_document(self):
+        data=wf("brief","export")
+        data["nodes"][0]["data"]["text"]="<script>alert(1)</script>"
+        data["nodes"][1]["data"]["document"]=True
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        doc=client.get(wait_for(rid)["steps"]["n1"]["result"]["url"])
+        self.assertIn("sandbox",doc.headers["Content-Security-Policy"])
+        self.assertIn("&lt;script&gt;",doc.text)
+        self.assertNotIn("<script>",doc.text)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg unavailable")
+    def test_montage(self):
+        data=wf("video","video","edit")
+        data["edges"][0]["target"]="n2"
+        data["nodes"][1]["data"]["text"]="Druga część"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        run=wait_for(rid,timeout=120)
+        self.assertEqual(run["status"],"done",run.get("error"))
+        meta=run["steps"]["n2"]["result"]["metadata"]
+        self.assertAlmostEqual(float(meta["format"]["duration"]),2,delta=0.1)
+        self.assertEqual(len(meta["streams"]),2)
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)

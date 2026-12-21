@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend import film, catalog
+import html
 import json
 import zipfile
 import tempfile
@@ -80,31 +81,36 @@ def validate(w: Workflow) -> list[str]:
         nid = node.get("id", "")
         data = node.get("data")
         if not isinstance(nid, str) or not ID.fullmatch(nid) or nid in ids or not isinstance(data, dict):
-            raise ValueError("Invalid or duplicated node ID/data")
+            raise ValueError("Niepoprawny lub powtórzony identyfikator bloku")
         if not isinstance(data.get("kind"),str) or data["kind"] not in KINDS:
-            raise ValueError("Unknown node type")
+            raise ValueError("Nieznany rodzaj bloku")
         if data.get("kind") == "agent" and str(data.get("provider", "manual")) not in PROVIDERS:
-            raise ValueError("Unknown AI provider")
+            raise ValueError("Nieznany dostawca AI")
         if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 12000:
-            raise ValueError("Invalid node text (max 12000 characters)")
+            raise ValueError("Tekst może mieć do 12 000 znaków")
         if nid.lower() in ids or Path(nid).is_reserved() or nid.lower() in {"constructor","prototype","__proto__"}:
             raise ValueError("Zarezerwowany lub powtórzony identyfikator")
         if not isinstance(data.get("label",""),str) or not isinstance(node.get("position",{}),dict):
             raise ValueError("Niepoprawna nazwa lub pozycja")
         if data["kind"]=="video" and data.get("engine")=="hyperframes":
             film.composition(film.Film.model_validate(data))
+        if data["kind"]=="video" and data.get("engine")!="hyperframes":
+            if data.get("engine","ffmpeg")!="ffmpeg" or data.get("animation","slide") not in ("slide","fade","static"):
+                raise ValueError("Nieznany silnik lub animacja")
+            if type(data.get("duration",5)) is not int or not 1<=data.get("duration",5)<=30 or data.get("format","9:16") not in ("9:16","16:9","1:1"):
+                raise ValueError("Niepoprawny czas lub format planszy FFmpeg")
         ids.add(nid.lower())
     ids = {n["id"] for n in w.nodes}
     if not ids:
-        raise ValueError("Add at least one node")
+        raise ValueError("Dodaj przynajmniej jeden blok")
     adjacency = {x: [] for x in ids}
     indegree = {x: 0 for x in ids}
     seen_edges = set()
+    kinds = {n["id"]:n["data"]["kind"] for n in w.nodes}
     for e in w.edges:
         a, b = e.get("source"), e.get("target")
         if not isinstance(a, str) or not isinstance(b, str) or a not in ids or b not in ids or a == b or (a, b) in seen_edges:
             raise ValueError("Nieprawidłowe lub powtórzone połączenie")
-        kinds = {n["id"]:n["data"]["kind"] for n in w.nodes}
         if kinds[b] in {"brief","file"} or (kinds[b]=="transcribe" and kinds[a] not in {"audio","video"}):
             raise ValueError("Niezgodne porty wejściowe")
         seen_edges.add((a, b)); adjacency[a].append(b); indegree[b] += 1
@@ -118,6 +124,11 @@ def validate(w: Workflow) -> list[str]:
     if len(order) != len(ids):
         raise ValueError("Graf zawiera cykl")
     for n in w.nodes:
+        inputs=[kinds[e["source"]] for e in w.edges if e["target"]==n["id"]]
+        if n["data"]["kind"]=="transcribe" and len(inputs)!=1:
+            raise ValueError("Transkrypcja wymaga jednego źródła")
+        if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or not 2<=len(inputs)<=8):
+            raise ValueError("Połącz od 2 do 8 bloków wideo lub użyj samych tekstów")
         if n["data"]["kind"] in {"condition","edit","transcribe","export"} and not any(e["target"]==n["id"] for e in w.edges):
             raise ValueError("Podłącz dane wejściowe do bloku "+n["id"])
     return order
@@ -341,6 +352,34 @@ def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str)
     return {"text":caption,"note":"Animated title card rendered locally", "artifact": f"/api/runs/{run_id}/artifacts/{node_id}","metadata":probed}
 
 
+def montage(run,nid,inputs,previous):
+    folder=DATA/"runs"/run["id"]/nid
+    folder.mkdir(parents=True,exist_ok=True)
+    ffmpeg,ffprobe=shutil.which("ffmpeg"),shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise ValueError("Wymagany FFmpeg i FFprobe")
+    args=[ffmpeg,"-v","error","-y"]
+    filters=[]
+    for i,source in enumerate(inputs):
+        args.extend(["-i",str(registered(run,source))])
+        filters.append(f"[{i}:v]scale=1280:720:force_original_aspect_ratio=decrease,"
+                       f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,setpts=PTS-STARTPTS[v{i}]")
+        streams=run["steps"][source]["result"]["metadata"]["streams"]
+        if any(s.get("codec_name")=="aac" for s in streams):
+            filters.append(f"[{i}:a]aformat=sample_rates=44100:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]")
+        else:
+            seconds=float(run["steps"][source]["result"]["metadata"]["format"]["duration"])
+            filters.append(f"anullsrc=r=44100:cl=stereo:d={seconds:.6f}[a{i}]")
+    labels="".join(f"[v{i}][a{i}]" for i in range(len(inputs)))
+    filters.append(f"{labels}concat=n={len(inputs)}:v=1:a=1[outv][outa]")
+    subprocess_checked(args+["-filter_complex",";".join(filters),"-map","[outv]","-map","[outa]",
+                          "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","video.mp4"],folder,timeout=420)
+    meta=json.loads(subprocess_checked([ffprobe,"-v","error","-show_entries",
+             "stream=codec_name,width,height,r_frame_rate:format=duration","-of","json","video.mp4"],folder,timeout=30))
+    return dict(text=previous,note="Montaż 720p",metadata=meta,
+                artifact=f"/api/runs/{run['id']}/artifacts/{nid}")
+
+
 def advance(run_id: str):
     with LOCK: run = RUNS[run_id]
     try:
@@ -370,6 +409,18 @@ def advance(run_id: str):
             elif kind == "condition":
                 match = data.get("text","") in previous
                 result = dict(text=previous,stop=not match,note="Warunek spełniony" if match else "Pominięto gałąź")
+            elif kind=="export" and data.get("document") is True:
+                folder=DATA/"runs"/run_id/nid
+                folder.mkdir(parents=True,exist_ok=True)
+                doc=("<!doctype html><html lang=pl><meta charset=utf-8><title>Studio</title>"
+                     "<style>body{font:17px/1.6 system-ui;max-width:65ch;margin:auto;padding:2em;"
+                     "white-space:pre-wrap;overflow-wrap:anywhere;background:white;color:#192134}</style>"
+                     "<h1>"+html.escape(workflow["name"])+"</h1>"+html.escape(previous)+"</html>")
+                (folder/"document.html").write_text(doc,encoding="utf-8")
+                result=dict(text=previous,filename="document.html")
+            elif kind=="edit" and any(p["result"].get("filename")=="video.mp4" for p in parents) and all(
+                    nodes[e["source"]]["data"]["kind"]=="video" for e in workflow["edges"] if e["target"]==nid):
+                result=montage(run,nid,[e["source"] for e in workflow["edges"] if e["target"]==nid],previous)
             elif kind == "edit":
                 result = dict(text="\n".join([x for x in [previous,data.get("text")] if x]))
             elif kind in {"image","audio"}:
@@ -509,12 +560,13 @@ def artifact(run_id: str, node_id: str):
         if run_id not in RUNS or RUNS[run_id]["steps"].get(node_id,{}).get("state") != "done": raise HTTPException(404)
     path = registered(RUNS[run_id], node_id)
     return FileResponse(path, filename=path.name, content_disposition_type="inline",
-                        headers={"X-Content-Type-Options":"nosniff"})
+                        headers={"X-Content-Type-Options":"nosniff",
+                                 "Content-Security-Policy":"sandbox; default-src 'none'; style-src 'unsafe-inline'"})
 
 
 def registered(run, nid):
     name = run["steps"][nid].get("result", {}).get("filename")
-    if name not in {"video.mp4","result.txt","image.png","sound.wav","document.pdf"}:
+    if name not in {"video.mp4","result.txt","image.png","sound.wav","document.html"}:
         raise HTTPException(404)
     path = DATA / "runs" / run["id"] / nid / name
     if not path.is_file() or path.resolve() != path:
@@ -524,7 +576,7 @@ def registered(run, nid):
 
 def safe_config(w):
     keys = {"kind","label","text","provider","duration","format","animation","fps","resolution",
-            "style","transition","subtitles","music","effects","voice","scenes","engine"}
+            "style","transition","subtitles","music","effects","document","voice","scenes","engine"}
     nodes = [{"id":n["id"], "position":{k:v for k,v in n.get("position",{}).items()
                                       if k in ("x","y") and isinstance(v,(float,int))},
               "data":{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))}}
@@ -532,7 +584,7 @@ def safe_config(w):
     return {"name":w["name"],"nodes":nodes,"edges":[dict(source=e["source"],target=e["target"]) for e in w["edges"]]}
 
 
-SENSITIVE = re.compile(r"(?i)api[ _-]?key|password|hasło|bearer |secret|token|private key|sk-[a-z0-9_-]{10,}|gh[pousr]_|github_pat_|AIza[\\w-]{25,}|://[^/ ]+:[^/ ]+@")
+SENSITIVE = re.compile(r"(?i)api[ _-]?key|password|hasło|bearer |secret|token|private key|sk-[a-z0-9_-]{10,}|gh[pousr]_|github_pat_|AIza[\w-]{25,}|://[^/ ]+:[^/ ]+@")
 
 
 @app.get("/api/archive")
@@ -559,7 +611,7 @@ def archive(run_id: str | None = None, project: bool = False):
                         raise HTTPException(409,"Eksport zablokowany. Sprawdź treść rezultatu.")
                     if result.get("filename"):
                         path = registered(run,nid)
-                        if path.suffix==".txt" and SENSITIVE.search(path.read_text(encoding="utf-8")):
+                        if path.suffix in {".txt",".html"} and SENSITIVE.search(path.read_text(encoding="utf-8")):
                             raise HTTPException(409,"Sprawdź dane poufne")
                         z.write(path,prefix+nid+"/"+path.name)
                         if project and result.get("source")=="index.html":
