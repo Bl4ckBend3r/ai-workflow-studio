@@ -119,6 +119,29 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(done["steps"]["n0"],failed["steps"]["n0"])
         self.assertTrue(client.get(done["steps"]["n1"]["result"]["url"]).content.startswith(b"RIFF"))
 
+    @unittest.skipUnless(os.name == "nt" and os.getenv("TEST_HF") == "1"
+                         and os.getenv("TEST_WINDOWS_TTS") == "1", "Opt-in HyperFrames and Windows TTS")
+    def test_windows_voice_in_film(self):
+        import io
+        import wave
+        import zipfile
+        data = wf("video")
+        data["nodes"][0]["data"].update(
+            engine="hyperframes", text="Dzień dobry.\nDo widzenia.", scenes=2, duration=4,
+            animation="Typografia", voice="pl-PL", fps=24,
+        )
+        rid = client.post("/api/runs", json={"workflow": data, "mode": "execute"}).json()["id"]
+        run = wait_for(rid, timeout=420)
+        self.assertEqual(run["status"], "done", run.get("error"))
+        result = run["steps"]["n0"]["result"]
+        self.assertEqual([x["codec_name"] for x in result["metadata"]["streams"]], ["h264", "aac"])
+        archive = client.get("/api/archive?project=true&run_id=" + rid)
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
+            with wave.open(io.BytesIO(bundle.read(f"{rid}/n0/sound.wav"))) as voice:
+                scene_frames = 2 * voice.getframerate()
+                for _ in range(2):
+                    self.assertTrue(any(voice.readframes(scene_frames)))
+
     @unittest.skipUnless(os.getenv("TEST_HF") == "1", "Opt-in HyperFrames")
     def test_depth_templates_render_motion(self):
         import subprocess

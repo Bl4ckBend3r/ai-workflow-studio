@@ -42,9 +42,11 @@ $env:HYPERFRAMES_BROWSER_PATH = Join-Path $env:ProgramFiles 'Google\Chrome\Appli
 
 W kreatorze wpisz temat i osobną linię tekstu dla każdej sceny. Temat opisuje projekt. Treść obrazu pochodzi z linii scen. Wybierz 1–12 scen po minimum sekundzie, do 60 s łącznie, 720 lub 1080 pikseli na krótszym boku, 24/30/60 fps, styl, przejście i opcjonalną melodię lub sygnały. Kreator udostępnia też paralaksę 2.5D z trzema niezależnie poruszającymi się warstwami oraz animowaną bryłę w rzucie izometrycznym. Otwórz graf, sprawdź ustawienia renderu i zapisz. Uruchom i zatwierdź etap. W Rezultatach znajdziesz film i źródła. Domyślna przykładowa rolka w edytorze nadal używa pojedynczej planszy FFmpeg 1–30 s przy 30 fps.
 
+W kreatorze możesz włączyć polskiego lub angielskiego lektora z głosów Windows. Lektor czyta każdą linię osobno. Przy zbyt krótkim czasie sceny wydłuż film lub skróć tekst. Lektor działa lokalnie przez System.Speech. Wymaga zainstalowanego głosu w wybranym języku. Z muzyką i efektami miksuje się w jednej ścieżce.
+
 ## Ograniczenia
 
-- Blok pliku wczytuje TXT UTF-8 do grafu. Montaż łączy teksty lub 2–8 bezpośrednio podłączonych klipów w kolejności połączeń do MP4 1280 × 720, 30 fps. Eksport tworzy TXT albo dokument HTML z podglądem. Warunek sprawdza zawartość tekstu, pomija zależne bloki przy braku dopasowania. PNG to plansza tekstowa, WAV to melodia syntetyczna. Brak importu PDF, lektora, generowania AI scen, natywnego 3D.
+- Blok pliku wczytuje TXT UTF-8 do grafu. Montaż łączy teksty lub 2–8 bezpośrednio podłączonych klipów w kolejności połączeń do MP4 1280 × 720, 30 fps. Eksport tworzy TXT albo dokument HTML z podglądem. Warunek sprawdza zawartość tekstu, pomija zależne bloki przy braku dopasowania. PNG to plansza tekstowa, WAV to melodia syntetyczna. Brak importu PDF, generowania AI scen, natywnego 3D.
 - Whisper wymaga CLI, lokalnego base.pt w ~/.cache/whisper i bezpośrednio podłączonego audio lub filmu z dźwiękiem. Nie potwierdzono transkrypcji ani działania z zalogowanym Claude Code lub Codex. Gemini, Comfy CLI, Remotion, Blender i mcp-video mają tylko wykrywanie, bez produkcyjnego wykonania.
 - Diagnostyka odczytuje pamięć i GPU z Windows, nazwy z wybranych lokalnych katalogów skilli, wtyczek, modeli Whisper oraz globalnych konfiguracji MCP Claude i Codex. Nie sprawdza aktywacji ani autoryzacji. Kontrola wersji uruchamia lokalne CLI po zgodzie. Pobieranie obejmuje wyłącznie archiwum npm HyperFrames 0.10.51, sprawdza rozmiar, SHA-512 i deklarację licencji. Brak automatycznej instalacji zależności, aktualizacji i rollbacku. Testowano weryfikację z lokalnej kopii, bez pobierania.
 - Jeden proces serwera. Historia jest ładowana do pamięci, bez paginacji i retencji. Dziennik dotyczy zmian statusów etapów, bez strumienia stdout. Przed ponowieniem sprawdź miejsce na dysku.
@@ -69,7 +71,7 @@ cd frontend
 npm.cmd run build
 ```
 
-Ustaw `$env:TEST_HF="1"` przed testami, aby jawnie uruchomić także render HyperFrames z Chrome. Test FFmpeg jest pomijany, gdy nie ma FFmpeg/FFprobe. Testy nie wywołują usług AI.
+Ustaw `$env:TEST_HF="1"` przed testami, aby jawnie uruchomić także render HyperFrames z Chrome. Ustaw także `$env:TEST_WINDOWS_TTS="1"` na Windows z polskim głosem, aby sprawdzić lektora. Test FFmpeg jest pomijany, gdy nie ma FFmpeg/FFprobe. Testy nie wywołują usług AI.
 
 ## Dane i bezpieczeństwo
 

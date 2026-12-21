@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Literal
 from backend.processes import check_cancelled, run_command
+from backend.narration import windows_speech
 
 
 class Film(BaseModel):
@@ -23,6 +24,7 @@ class Film(BaseModel):
     subtitles: bool = True
     music: bool = False
     effects: bool = False
+    voice: Literal["none", "pl-PL", "en-US"] = "none"
 
 
 def composition(f: Film):
@@ -102,15 +104,26 @@ def render(data, folder: Path):
     if not binary or not Path(os.getenv("HYPERFRAMES_BROWSER_PATH","")).is_file():
         raise ValueError("Dodaj HyperFrames do PATH i ustaw HYPERFRAMES_BROWSER_PATH na lokalny Chrome.")
     (folder/"index.html").write_text(composition(f),encoding="utf-8")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise ValueError("Dodaj FFmpeg do PATH")
+    if f.voice != "none":
+        windows_speech(folder, f.text.strip().splitlines(), f.voice, f.duration, ffmpeg)
     args = [binary,"render",".","--fps",str(f.fps),"--workers","1","--output","video.mp4"]
     run_command(args, folder, env=dict(os.environ, HYPERFRAMES_NO_TELEMETRY="1",
                                       HYPERFRAMES_CHROME_SANDBOX="1"), timeout=360)
 
-    if f.music or f.effects:
+    has_soundtrack = f.music or f.effects
+    if has_soundtrack:
         soundtrack(folder/"sound.wav",f)
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            raise ValueError("Dodaj FFmpeg do PATH")
+    if f.voice != "none" and has_soundtrack:
+        run_command([ffmpeg, "-v", "error", "-y", "-i", "voice.wav", "-i", "sound.wav",
+                     "-filter_complex", "[1:a]volume=0.35[bg];[0:a][bg]amix=duration=first",
+                     "combined.wav"], folder, timeout=60)
+        (folder/"combined.wav").replace(folder/"sound.wav")
+    elif f.voice != "none":
+        (folder/"voice.wav").replace(folder/"sound.wav")
+    if has_soundtrack or f.voice != "none":
         run_command([ffmpeg,"-v","error","-y","-i","video.mp4","-i","sound.wav",
                      "-c:v","copy","-c:a","aac","mixed.mp4"], folder, timeout=60)
         (folder/"mixed.mp4").replace(folder/"video.mp4")

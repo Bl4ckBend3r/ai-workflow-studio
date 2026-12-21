@@ -32,7 +32,9 @@ function FilmFields({data,change,disabled}){
  {['scenes','duration'].map((k,i)=><label key={k}>{i?'Sekundy':'Liczba scen'}<input type="number" min="1" max={i?60:12} value={data[k]} onChange={e=>change(k,+e.target.value)}/></label>)}</div>
  <label>Sceny · jedna linia na scenę, do 90 znaków<textarea rows={5} value={data.text} onChange={e=>change('text',e.target.value)}/></label>
  {Object.entries({subtitles:'Tekst na ekranie (w typografii zawsze)',music:'Muzyka syntetyczna',effects:'Sygnał zmiany sceny'}).map(([k,v])=><label key={k}><input type="checkbox" checked={data[k]} onChange={e=>change(k,e.target.checked)}/> {v}</label>)}
- <label>Lektor<select disabled><option>Brak · wymaga adaptera TTS</option></select></label>
+ <label>Lektor systemowy Windows<select value={data.voice||'none'} onChange={e=>change('voice',e.target.value)}>
+ <option value="none">Bez lektora</option><option value="pl-PL">Polski · zainstalowany głos</option>
+ <option value="en-US">Angielski · zainstalowany głos</option></select></label>
  </fieldset>
 }
 function Wizard({load,tools,active}){

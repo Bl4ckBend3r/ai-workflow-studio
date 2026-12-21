@@ -344,7 +344,8 @@ def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str)
         meta=json.loads(subprocess_checked([ffprobe,"-v","error","-show_entries",
              "stream=codec_name,width,height,r_frame_rate:format=duration","-of","json","video.mp4"],folder,timeout=30))
         return dict(text=data["text"],note="Render HyperFrames",metadata=meta,
-                    artifact=f"/api/runs/{run_id}/artifacts/{node_id}",source="index.html",sound=bool(data.get("music") or data.get("effects")))
+                    artifact=f"/api/runs/{run_id}/artifacts/{node_id}",source="index.html",
+                    sound=bool(data.get("music") or data.get("effects") or data.get("voice","none")!="none"))
     duration = int(data.get("duration", 5))
     if not 1 <= duration <= 30: raise ValueError("Duration must be between 1 and 30 seconds")
     size = {"9:16": (720,1280), "16:9": (1280,720), "1:1": (720,720)}.get(data.get("format", "9:16"))
