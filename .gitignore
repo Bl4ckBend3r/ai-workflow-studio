@@ -11,3 +11,8 @@ studio-data/
 *.db
 *.sqlite
 .DS_Store
+graphify-out/
+.graphify/
+.graphify-cache/
+cache/
+.cache/

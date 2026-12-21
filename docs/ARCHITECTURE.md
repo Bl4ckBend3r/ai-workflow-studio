@@ -1,6 +1,6 @@
 # Architecture and roadmap
 
-## 0.1.0: local vertical slice
+## Historical 0.1.0 implementation
 
 ```
 React Flow editor  <->  FastAPI (127.0.0.1)
@@ -32,3 +32,28 @@ React Flow editor  <->  FastAPI (127.0.0.1)
 
 ## Threat model
 MVP is for a trusted local user on a single machine. Public deployment is unsupported. Treat prompt text, imported graphs, agent replies and model manifests as untrusted; do not evaluate them as code. Default to local/offline operation, approved sources, smallest permissions, and deterministic adapters. Provider CLI availability is not proof of auth or security isolation. External AI calls can incur plan usage and transfer submitted prompt data.
+
+## 0.2 persistence
+Single worker. SQLite snapshots after each transition restore runs without external consent.
+Only registered execution files are downloadable. Project archives include allowlisted graph fields and text sources.
+Secret detection is heuristic. Keep sensitive content out of prompts and media.
+
+## Film
+HyperFrames 0.10.51 runs a fixed HTML timeline with escaped scene titles, one worker and required Chrome sandbox.
+Set HYPERFRAMES_BROWSER_PATH to a local Chrome executable. Set TEST_HF=1 to run the optional two-scene test.
+FFmpeg mixes optional generated PCM audio. FFprobe records output streams.
+
+## Execution controls
+The UI polls snapshots. Cancel suppresses subsequent steps after an in-flight call returns.
+Retries reuse local completed steps. External agents require a new run. Conditions skip dependent branches on mismatch.
+File input embeds UTF-8 text. Media transcription accepts a direct video or audio predecessor.
+
+## 0.2 proposals and dependency catalog
+POST /api/propose requires explicit consent. The agent returns sequential data only. The server constructs graph IDs,
+edges and settings, enforces an approval before media, then revalidates the DAG. No model-supplied executable paths.
+Adapter reports describe detection and missing requirements separately from authentication. Read-only inventory never
+returns MCP arguments or environment values. POST /api/package accepts only consent. The pinned tarball is verified
+before atomic staging. No extraction, package scripts or automatic installation.
+
+Approval snapshots contain the preceding text and immediate successor labels, prompts and engines.
+Restart clears external consent. A decision requires a JSON boolean. Imported graphs are validated before editing.

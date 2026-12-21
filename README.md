@@ -2,15 +2,13 @@
 
 Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy moduł umożliwia planowanie wideo i renderowanie prostych plansz animowanych. Interfejs jest w języku polskim.
 
-## Status: MVP 0.1.0
+## Wersja rozwojowa 0.2.0
 
-- Graficzny edytor (React + React Flow): dodawanie, przesuwanie i łączenie bloków; ustawienia każdego bloku.
-- Zapisywanie, ponowne otwieranie i import/eksport JSON; SQLite działa lokalnie.
-- Walidacja grafu (DAG), symulacja bez wykonywania narzędzi, rzeczywiste wykonanie z bramką akceptacji.
-- Wykrywanie CLI w PATH oraz przygotowanie promptu manualnego; opcjonalne wywołania Claude Code/Codex do planowania tekstowego.
-- FFmpeg: lokalny render krótkiej planszy z animacją wjazdu, pojawiania się lub statycznym tekstem, podgląd MP4 i metadane FFprobe.
-
-Nie jest to jeszcze pełny edytor montażowy ani generator scen AI. HyperFrames, Remotion, ComfyUI, Gemini, TTS oraz instalator zależności będą dodawane w kolejnych etapach. `MCP` jest planowanym typem adaptera. Wykrycie programu nie weryfikuje jego licencji, autoryzacji lub działania.
+- Dashboard zawiera licznik projektów, wykonań i plików oraz generator propozycji. Codex lub Claude Code otrzymuje opis dopiero po potwierdzeniu kosztów. Generator obsługuje liniowe propozycje, wyświetla kolejność, parametry i narzędzia. Wynik otwiera się w edytorze. Bez odpowiedzi agenta nie ma propozycji.
+- Projekty obsługują SQLite, import i eksport JSON. Edytor React Flow sprawdza cykle, połączenia i typy bloków. Symulacja nie wywołuje narzędzi.
+- Historia przechowuje migawki, dziennik stanów, decyzje i wyniki pośrednie. Panel odświeża się co 1,5 s. Anulowanie zatrzymuje dalsze kroki. Aktywny proces może dokończyć pracę. Wznowienie korzysta z ostatnich zapisanych wyników lokalnych. Po restarcie przerwany proces ma status błędu, oczekujące decyzje pozostają w Historii, zgoda na zewnętrzne AI wygasa.
+- Rezultaty pokazują także częściowe wyniki wykonań. Dostępne są TXT, WAV, PNG i MP4, pobranie pojedynczych plików, ZIP wszystkich wyników oraz ZIP wykonania z workflow.json i źródłami HyperFrames. Archiwum nie zawiera środowiska uruchomieniowego. Stare foldery MP4 z 0.1 bez zapisanych wykonań nie są indeksowane.
+- Ustawienia pozwalają wybrać widok startowy w bieżącej przeglądarce.
 
 ## Uruchomienie na Windows (PowerShell)
 
@@ -34,6 +32,23 @@ W development: uruchom backend jak wyżej (bez konieczności budowania frontendu
 
 Jeżeli korzystasz z przenośnego Node.js lub FFmpeg, upewnij się, że wybrana wersja jest widoczna w PATH **przed** startem serwera. `Integracje` pokazują wykryte CLI.
 
+## Film wieloscenowy
+
+Przetestowano HyperFrames 0.10.51, Chrome, FFmpeg i FFprobe 9.1 na Windows. Umieść istniejące CLI w PATH, ustaw poniższą zmienną w sesji serwera przed startem i sprawdź wersje w sekcji Narzędzia i modele.
+
+```powershell
+$env:HYPERFRAMES_BROWSER_PATH = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+```
+
+W kreatorze wpisz temat i osobną linię tekstu dla każdej sceny. Temat opisuje projekt. Treść obrazu pochodzi z linii scen. Wybierz 1–12 scen po minimum sekundzie, do 60 s łącznie, 720 lub 1080 pikseli na krótszym boku, 24/30/60 fps, styl, przejście i opcjonalną melodię lub sygnały. Cztery szablony wykorzystują typografię, animowane figury i pasek postępu. Otwórz graf, sprawdź ustawienia renderu i zapisz. Uruchom i zatwierdź etap. W Rezultatach znajdziesz film i źródła. Domyślna przykładowa rolka w edytorze nadal używa pojedynczej planszy FFmpeg 1–30 s przy 30 fps.
+
+## Ograniczenia
+
+- Blok pliku wczytuje TXT UTF-8 do grafu. Montaż łączy teksty lub 2–8 bezpośrednio podłączonych klipów w kolejności połączeń do MP4 1280 × 720, 30 fps. Eksport tworzy TXT albo dokument HTML z podglądem. Warunek sprawdza zawartość tekstu, pomija zależne bloki przy braku dopasowania. PNG to plansza tekstowa, WAV to melodia syntetyczna. Brak importu PDF, lektora, generowania AI scen, natywnego 3D, paralaksy i izometrii.
+- Whisper wymaga CLI, lokalnego base.pt w ~/.cache/whisper i bezpośrednio podłączonego audio lub filmu z dźwiękiem. Nie potwierdzono transkrypcji ani działania z zalogowanym Claude Code lub Codex. Gemini, Comfy CLI, Remotion, Blender i mcp-video mają tylko wykrywanie, bez produkcyjnego wykonania.
+- Diagnostyka odczytuje pamięć i GPU z Windows, nazwy z wybranych lokalnych katalogów skilli, wtyczek, modeli Whisper oraz globalnych konfiguracji MCP Claude i Codex. Nie sprawdza aktywacji ani autoryzacji. Kontrola wersji uruchamia lokalne CLI po zgodzie. Pobieranie obejmuje wyłącznie archiwum npm HyperFrames 0.10.51, sprawdza rozmiar, SHA-512 i deklarację licencji. Brak automatycznej instalacji zależności, aktualizacji i rollbacku. Testowano weryfikację z lokalnej kopii, bez pobierania.
+- Jeden proces serwera. Historia jest ładowana do pamięci, bez paginacji i retencji. Dziennik dotyczy zmian statusów etapów, bez strumienia stdout. Przed ponowieniem sprawdź miejsce na dysku.
+
 ## Pierwszy workflow
 
 1. Otwórz edytor i zmień przykładowy brief.
@@ -54,12 +69,12 @@ cd frontend
 npm.cmd run build
 ```
 
-Test FFmpeg jest pomijany, gdy nie ma FFmpeg/FFprobe. Testy nie wywołują usług AI.
+Ustaw `$env:TEST_HF="1"` przed testami, aby jawnie uruchomić także render HyperFrames z Chrome. Test FFmpeg jest pomijany, gdy nie ma FFmpeg/FFprobe. Testy nie wywołują usług AI.
 
 ## Dane i bezpieczeństwo
 
-Nie wystawiaj serwera poza localhost. MVP nie ma logowania ani izolacji wielu użytkowników. Nie ufa nieznanym hostom i originom przy zapisie; wykonuje tylko predefiniowane adaptery. Wykonanie prawdziwych agentów wymaga jawnego opt-in, korzysta z istniejącej konfiguracji CLI i może zużyć limity lub spowodować opłaty. Agent Claude pracuje w trybie planowania bez narzędzi zbudowanych i MCP; Codex z sandboxem tylko do odczytu. Nie jest to gwarancja izolacji dowolnej konfiguracji użytkownika — nie podawaj tajemnic w promptach. Pełny system uprawnień, weryfikacja dostawców i kontrola pobierania będą częścią kolejnego etapu. Nie instalujemy zależności w tle ani nie uruchamiamy poleceń skopiowanych z promptu.
+Nie wystawiaj serwera poza localhost. MVP nie ma logowania ani izolacji wielu użytkowników. Nie ufa nieznanym hostom i originom przy zapisie; wykonuje tylko predefiniowane adaptery. Wykonanie prawdziwych agentów wymaga jawnego opt-in, korzysta z istniejącej konfiguracji CLI i może zużyć limity lub spowodować opłaty. Agent Claude pracuje w trybie planowania bez narzędzi zbudowanych i MCP; Codex z sandboxem tylko do odczytu. Nie jest to gwarancja izolacji dowolnej konfiguracji użytkownika — nie podawaj tajemnic w promptach. Używaj zaufanych instalacji i konfiguracji CLI.
 
-`studio-data/` (ignorowany przez Git) zawiera SQLite i artefakty. Statusy aktywnych/ukończonych wykonań są w pamięci, więc po restarcie nie ma do nich dostępu z panelu. Pliki MP4 pozostają na dysku. Nie dodawaj `.env`, kluczy, tokenów ani katalogów danych do publicznego repozytorium.
+`studio-data/` zawiera lokalną bazę SQLite, treści i wyniki. Dane nie są szyfrowane. Archiwum powstaje z listy dozwolonych pól i plików, bez katalogów konfiguracyjnych i uwierzytelniających. Wykryte wzorce kluczy blokują ZIP. Filtr nie rozpozna wszystkich poufnych treści w tekście ani w mediach. Nie umieszczaj sekretów w grafie, importowanych tekstach ani odpowiedziach agentów. Sprawdź zawartość przed udostępnieniem. Zwykły eksport JSON zapisuje treść edytora.
 
 Zobacz [architekturę i roadmapę](docs/ARCHITECTURE.md), [AGENTS.md](AGENTS.md) i [CLAUDE.md](CLAUDE.md).

@@ -25,6 +25,141 @@ def wait_for(run_id, states=("done","failed"), timeout=30):
     raise AssertionError('run did not reach expected state: '+str(data))
 
 class WorkflowTests(unittest.TestCase):
+    def test_archive(self):
+        import io, zipfile
+        from backend import main
+        data=wf("brief","output")
+        data["nodes"][0]["data"]["apiKey"]="forbidden"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        wait_for(rid)
+        main.RUNS.pop(rid)
+        main.restore()
+        url=client.get("/api/runs/"+rid).json()["steps"]["n1"]["result"]["url"]
+        self.assertEqual(client.get(url).text,"AI Studio")
+        response=client.get("/api/archive?project=true&run_id="+rid)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            self.assertEqual(len(z.namelist()),3)
+            self.assertNotIn(b"forbidden",z.read(rid+"/workflow.json"))
+        data["nodes"][0]["data"]["text"]="API_KEY=private"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        wait_for(rid)
+        self.assertEqual(client.get("/api/archive?run_id="+rid).status_code,409)
+
+    def test_composition(self):
+        from backend.film import Film,composition
+        self.assertIn("&lt;script&gt;",composition(Film(text="<script>",duration=1,scenes=1)))
+        with self.assertRaises(ValueError):
+            composition(Film(text="a",duration=1,scenes=2))
+
+    @unittest.skipUnless(os.getenv("TEST_HF")=="1","Opt-in HyperFrames")
+    def test_film(self):
+        import subprocess
+        data=wf("video")
+        data["nodes"][0]["data"].update(engine="hyperframes",text="A\nB",scenes=2,duration=2,
+                                      animation="Motion Graphics",fps=24,music=True,effects=True)
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        run=wait_for(rid,timeout=420)
+        self.assertEqual(run["status"],"done",run.get("error"))
+        result=run["steps"]["n0"]["result"]
+        self.assertEqual([x["codec_name"] for x in result["metadata"]["streams"]],["h264","aac"])
+        path=Path(TEMP.name)/"runs"/rid/"n0"/"video.mp4"
+        frames=subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-vf","fps=1,scale=1:1",
+            "-pix_fmt","rgb24","-f","rawvideo","-"],timeout=20)
+        self.assertEqual(len(frames),6)
+        self.assertGreater(abs(frames[1]-frames[4]),20)
+        self.assertIn(b"index.html",client.get("/api/archive?project=true&run_id="+rid).content)
+
+    def test_control(self):
+        def start(*k):
+            return client.post("/api/runs",json={"workflow":wf(*k),"mode":"execute"}).json()["id"]
+        rid=start("brief","approval","output")
+        wait_for(rid,("waiting",))
+        self.assertEqual(client.post("/api/runs/"+rid+"/cancel",json={}).json()["status"],"cancelled")
+        self.assertEqual(client.post("/api/runs/"+rid+"/decision",json={"approve":True}).status_code,409)
+        from unittest.mock import patch
+        with patch("backend.main.film.soundtrack",side_effect=ValueError("test")):
+            rid=start("brief","audio")
+            failed=wait_for(rid)
+        self.assertEqual(failed["status"],"failed")
+        client.post("/api/runs/"+rid+"/retry",json={})
+        done=wait_for(rid)
+        self.assertEqual(done["status"],"done")
+        self.assertEqual(done["steps"]["n0"],failed["steps"]["n0"])
+        self.assertTrue(client.get(done["steps"]["n1"]["result"]["url"]).content.startswith(b"RIFF"))
+
+    def test_connections(self):
+        for k in [("brief","transcribe"),("output","file"),("unknown",)]:
+            self.assertEqual(client.post("/api/runs",json={"workflow":wf(*k)}).status_code,422)
+        data=wf("brief","condition","export")
+        data["nodes"][1]["data"]["text"]="missing"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        self.assertEqual(wait_for(rid)["steps"]["n2"]["state"],"skipped")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"),"FFmpeg unavailable")
+    def test_png(self):
+        rid=client.post("/api/runs",json={"workflow":wf("brief","image"),"mode":"execute"}).json()["id"]
+        r=wait_for(rid)
+        self.assertEqual(r["status"],"done",r.get("error"))
+        self.assertIn(b"PNG",client.get(r["steps"]["n1"]["result"]["url"]).content[:8])
+
+    def test_plan_and_catalog(self):
+        from backend.main import proposal_graph
+        from backend.catalog import verify
+        for url in ("versions","package"):
+            self.assertEqual(client.post("/api/"+url,json={"approve":False}).status_code,403)
+        self.assertEqual(client.post("/api/propose",json={"brief":"Film","provider":"codex"}).status_code,403)
+        graph={"name":"Test","steps":[{"kind":"brief"},{"kind":"approval"},
+                {"kind":"video","text":"Test","duration":2,"scenes":1,"command":"bad"},{"kind":"output"}]}
+        plan=proposal_graph(graph)
+        self.assertNotIn("command",str(plan))
+        self.assertIn("hyperframes",plan["tools"])
+        graph["steps"][1]["kind"]="shell"
+        with self.assertRaises(KeyError):
+            proposal_graph(graph)
+        with self.assertRaises(ValueError):
+            verify(Path(__file__))
+        self.assertIn("cpu",client.get("/api/system").json())
+        self.assertTrue(all("missing" in t for t in client.get("/api/tools").json()))
+
+    def test_document(self):
+        data=wf("brief","export")
+        data["nodes"][0]["data"]["text"]="<script>alert(1)</script>"
+        data["nodes"][1]["data"]["document"]=True
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        doc=client.get(wait_for(rid)["steps"]["n1"]["result"]["url"])
+        self.assertIn("sandbox",doc.headers["Content-Security-Policy"])
+        self.assertIn("&lt;script&gt;",doc.text)
+        self.assertNotIn("<script>",doc.text)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg unavailable")
+    def test_montage(self):
+        data=wf("video","video","edit")
+        data["edges"][0]["target"]="n2"
+        data["nodes"][1]["data"]["text"]="Druga część"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute"}).json()["id"]
+        run=wait_for(rid,timeout=120)
+        self.assertEqual(run["status"],"done",run.get("error"))
+        meta=run["steps"]["n2"]["result"]["metadata"]
+        self.assertAlmostEqual(float(meta["format"]["duration"]),2,delta=0.1)
+        self.assertEqual(len(meta["streams"]),2)
+
+    def test_gate_restart(self):
+        from backend import main
+        data=wf("brief","approval","export")
+        data["nodes"][2]["data"]["label"]="Dokument końcowy"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute","allow_external_ai":True}).json()["id"]
+        wait_for(rid,("waiting",))
+        main.RUNS.pop(rid)
+        main.restore()
+        self.assertFalse(main.RUNS[rid]["allow_external_ai"])
+        state=client.get("/api/runs/"+rid).json()
+        self.assertEqual(state["steps"]["n1"]["review"][0]["label"],"Dokument końcowy")
+        self.assertEqual(client.post("/api/runs/"+rid+"/decision",json={"approve":"true"}).status_code,422)
+        client.post("/api/runs/"+rid+"/decision",json={"approve":True})
+        self.assertEqual(wait_for(rid)["status"],"done")
+        data["edges"].append({"source":"n2","target":"n1"})
+        self.assertEqual(client.post("/api/validate",json=data).status_code,422)
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)
