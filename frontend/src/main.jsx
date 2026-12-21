@@ -105,8 +105,17 @@ function Planner({load,active}){
  <select disabled={busy} aria-label="Agent" value={provider} onChange={e=>{pick(e.target.value);show(null)}}><option value="codex">Codex</option><option value="claude">Claude Code</option></select>
  <button className="primary" disabled={busy||active||!brief.trim()} onClick={propose}>{busy?'Planowanie…':'Zaproponuj graf'}</button>
  {error&&<p className="error-text">{error}</p>}
- {plan&&<><h3>{plan.name}</h3><p>Narzędzia · {plan.tools.join(', ')||'Studio'} · Wykonanie bez dodatkowych modeli</p>
- <ol>{plan.workflow.nodes.map(n=><li key={n.id}>{n.data.label}<pre>{JSON.stringify(n.data,null,2)}</pre></li>)}</ol>
+ {plan&&<><h3>{plan.name}</h3><p>Narzędzia · {plan.tools.join(', ')||'Studio'}</p>
+ <p>Modele wykonania · {plan.models.join(', ')||'Bez dodatkowych modeli'}</p>
+ <ol>{plan.order.map(id=>{
+   const node=plan.workflow.nodes.find(n=>n.id===id)
+   const requirements=plan.workflow.edges.filter(e=>e.target===id).map(e=>plan.order.indexOf(e.source)+1)
+   const output=plan.results.find(r=>r.node===id)
+   return <li key={id}><details>
+     <summary>{node.data.label}{output&&' · '+output.format}{requirements.length>0&&' · po '+requirements.join(', ')}</summary>
+     <pre>{JSON.stringify(node.data,null,2)}</pre>
+   </details></li>
+ })}</ol>
  <button className="secondary" onClick={()=>load(plan)}>Edytuj propozycję</button></>}
  </div>
 }

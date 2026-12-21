@@ -287,10 +287,14 @@ def propose(request: Proposal):
     if not request.consent:
         raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
     prompt = """Return only JSON without markdown. Design a complete Polish workflow for the following user brief.
-Schema {"name":"...", "steps":[{"kind":"brief","text":"..."},{"kind":"approval"},{"kind":"output"}]}.
-Order is sequential. Allowed steps: brief, edit (append text), image (PNG slide), audio (4s tone),
-approval, video (HyperFrames), output (TXT). Provide Polish labels. Start with brief, end output.
-Place approval before media. Video requires text with one nonempty line per scene (max 90 chars),
+Schema {"name":"...", "steps":[{"kind":"brief","text":"...","after":[]},{"kind":"approval","after":[0]},
+{"kind":"output","after":[1]}]}. Each after entry is the zero-based index of an earlier prerequisite.
+Use branches where useful and connect all steps to the final output. Start with brief, end output.
+Allowed kinds: brief, edit (append text or concatenate >=2 directly connected video clips),
+image (PNG slide), audio (4s tone), approval, video (HyperFrames), output (TXT),
+export (TXT or HTML if document=true), transcribe (Whisper, one direct audio or video parent).
+Every media or transcription step must depend on an approval step. Video requires text with
+one nonempty line per scene (max 90 chars),
 scenes 1..12, duration in whole seconds >= scenes <=60, format 9:16 or 16:9, fps 24 or 30,
 animation Typografia, 2D, Motion Graphics, Infografika, Parallax 2.5D or Izometria.
 Use only text and parameters, no code or URLs.
@@ -310,29 +314,63 @@ def proposal_graph(plan):
     if not isinstance(steps,list) or not 2<=len(steps)<=20 or steps[0]["kind"]!="brief" or steps[-1]["kind"]!="output":
         raise ValueError()
     nodes,edges=[],[]
-    allowed={"brief":"Dane wejściowe","edit":"Montaż","image":"Plansza PNG","audio":"Melodia WAV",
-             "video":"Film MP4","output":"Tekst TXT","approval":"Akceptacja"}
-    tools=set()
-    approved=False
-    for i,step in enumerate(steps):
-        kind=step["kind"]
-        label=allowed[kind]
-        if kind=="approval":
-            approved=True
-        if kind in {"image","video","audio"} and not approved:
-            raise ValueError()
-        data=dict(kind=kind,label=label,text=step.get("text",""))
-        if kind=="video":
-            data.update(film.Film.model_validate(step).model_dump(),engine="hyperframes")
+    allowed = {
+        "brief": ("Dane wejściowe", "TXT"), "edit": ("Montaż", "TXT"),
+        "image": ("Plansza", "PNG"), "audio": ("Melodia", "WAV"),
+        "video": ("Film", "MP4"), "output": ("Zapis rezultatu", "TXT"),
+        "approval": ("Akceptacja", None), "export": ("Eksport", "TXT"),
+        "transcribe": ("Transkrypcja", "TXT"),
+    }
+    tools, models = set(), set()
+    ancestors, layers, rows, results = [], [], {}, []
+    for i, step in enumerate(steps):
+        kind = step["kind"]
+        label, artifact_format = allowed[kind]
+        after = step.get("after", [i-1] if i else [])
+        if (not isinstance(after, list) or len(after) > i
+                or any(type(parent) is not int or not 0 <= parent < i for parent in after)
+                or len(set(after)) != len(after) or bool(after) != bool(i)):
+            raise ValueError("Niepoprawne zależności propozycji")
+        previous = set(after)
+        for parent in after:
+            previous.update(ancestors[parent])
+        ancestors.append(previous)
+        media_edit = kind == "edit" and any(steps[p]["kind"] == "video" for p in after)
+        requires_approval = kind in {"image", "video", "audio", "transcribe"} or media_edit
+        if requires_approval and not any(steps[p]["kind"] == "approval" for p in previous):
+            raise ValueError("Krok produkcyjny wymaga poprzedzającej akceptacji")
+        data = dict(kind=kind, label=label, text=step.get("text",""))
+        if kind == "video":
+            settings = film.Film.model_validate(step)
+            data.update(settings.model_dump(), engine="hyperframes")
             tools.update(["hyperframes","node","ffmpeg","ffprobe","Chrome"])
-        if kind=="image":
+            if settings.voice != "none":
+                tools.add(f"Głos Windows {settings.voice}")
+        if kind == "image" or media_edit:
             tools.add("ffmpeg")
-        nodes.append(dict(id=f"p{i}",position=dict(x=i*270,y=50),data=data))
-        if i:
-            edges.append(dict(source=f"p{i-1}",target=f"p{i}"))
+        if media_edit:
+            tools.add("ffprobe")
+            artifact_format = "MP4"
+        if kind == "transcribe":
+            tools.update(["whisper", "ffmpeg"])
+            models.add("Whisper base.pt")
+        if kind == "export" and step.get("document") is True:
+            data["document"] = True
+            artifact_format = "HTML"
+        layer = max((layers[p] + 1 for p in after), default=0)
+        layers.append(layer)
+        row = rows.get(layer, 0)
+        rows[layer] = row + 1
+        nodes.append(dict(id=f"p{i}", position=dict(x=layer * 270, y=50 + row * 145), data=data))
+        edges.extend(dict(source=f"p{parent}", target=f"p{i}") for parent in after)
+        if artifact_format:
+            results.append(dict(node=f"p{i}", format=artifact_format))
+    if len(ancestors[-1]) != len(steps) - 1:
+        raise ValueError("Połącz wszystkie kroki z wynikiem końcowym")
     w=Workflow(name=plan["name"],nodes=nodes,edges=edges)
-    validate(w)
-    return dict(name=w.name,workflow=w.model_dump(),tools=sorted(tools),models=[])
+    order = validate(w)
+    return dict(name=w.name, workflow=w.model_dump(), order=order, results=results,
+                tools=sorted(tools), models=sorted(models))
 
 
 def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str):

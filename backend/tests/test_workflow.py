@@ -25,6 +25,34 @@ def wait_for(run_id, states=("done","failed"), timeout=30):
     raise AssertionError('run did not reach expected state: '+str(data))
 
 class WorkflowTests(unittest.TestCase):
+    def test_proposal_builds_branches_and_checks_each_media_dependency(self):
+        import json
+        from unittest.mock import patch
+        plan = {"name": "Dwie gałęzie", "steps": [
+            {"kind": "brief", "after": []},
+            {"kind": "approval", "after": [0]},
+            {"kind": "audio", "after": [1]},
+            {"kind": "image", "after": [1]},
+            {"kind": "transcribe", "after": [2]},
+            {"kind": "output", "after": [3, 4]},
+        ]}
+        request = {"provider": "codex", "brief": "Zaplanuj film", "consent": True}
+        with patch("backend.main.run_agent", return_value={"text": json.dumps(plan)}):
+            response = client.post("/api/propose", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = response.json()
+        self.assertEqual(proposal["models"], ["Whisper base.pt"])
+        self.assertIn({"node": "p3", "format": "PNG"}, proposal["results"])
+        self.assertEqual(
+            proposal["workflow"]["edges"][-2:],
+            [{"source": "p3", "target": "p5"}, {"source": "p4", "target": "p5"}],
+        )
+        self.assertLess(proposal["order"].index("p2"), proposal["order"].index("p4"))
+        for invalid in ([0], [3], [True], [1, 1]):
+            plan["steps"][3]["after"] = invalid
+            with patch("backend.main.run_agent", return_value={"text": json.dumps(plan)}):
+                self.assertEqual(client.post("/api/propose", json=request).status_code, 422)
+
     def test_cancel_stops_active_process(self):
         import sys
         from threading import Event

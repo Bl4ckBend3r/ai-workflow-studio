@@ -4,7 +4,7 @@ Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy mod
 
 ## Wersja rozwojowa 0.2.0
 
-- Dashboard zawiera licznik projektów, wykonań i plików oraz generator propozycji. Codex lub Claude Code otrzymuje opis dopiero po potwierdzeniu kosztów. Generator obsługuje liniowe propozycje, wyświetla kolejność, parametry i narzędzia. Wynik otwiera się w edytorze. Bez odpowiedzi agenta nie ma propozycji.
+- Dashboard zawiera licznik projektów, wykonań i plików oraz generator propozycji. Codex lub Claude Code otrzymuje opis dopiero po potwierdzeniu kosztów. Generator przyjmuje rozgałęzienia, wyświetla kolejność, zależności, parametry, narzędzia, modele i przewidywane pliki. Wynik otwiera się w edytorze do akceptacji i ręcznej edycji. Bez odpowiedzi agenta nie ma propozycji.
 - Projekty obsługują SQLite, import i eksport JSON. Edytor React Flow sprawdza cykle, połączenia i typy bloków. Symulacja nie wywołuje narzędzi.
 - Historia przechowuje migawki, dziennik stanów, decyzje i wyniki pośrednie. Panel odświeża się co 1,5 s. Anulowanie zatrzymuje dalsze kroki i uruchamia zakończenie aktywnego procesu adaptera. Wznowienie korzysta z ostatnich zapisanych wyników lokalnych. Po restarcie przerwany proces ma status błędu, oczekujące decyzje pozostają w Historii, zgoda na zewnętrzne AI wygasa.
 - Rezultaty pokazują także częściowe wyniki wykonań. Dostępne są TXT, WAV, PNG i MP4, pobranie pojedynczych plików, ZIP wszystkich wyników oraz ZIP wykonania z workflow.json i źródłami HyperFrames. Archiwum nie zawiera środowiska uruchomieniowego. Stare foldery MP4 z 0.1 bez zapisanych wykonań nie są indeksowane.
@@ -50,6 +50,16 @@ W kreatorze możesz włączyć polskiego lub angielskiego lektora z głosów Win
 - Whisper wymaga CLI, lokalnego base.pt w ~/.cache/whisper i bezpośrednio podłączonego audio lub filmu z dźwiękiem. Nie potwierdzono transkrypcji ani działania z zalogowanym Claude Code lub Codex. Gemini, Comfy CLI, Remotion, Blender i mcp-video mają tylko wykrywanie, bez produkcyjnego wykonania.
 - Diagnostyka odczytuje pamięć i GPU z Windows, nazwy z wybranych lokalnych katalogów skilli, wtyczek, modeli Whisper oraz globalnych konfiguracji MCP Claude i Codex. Nie sprawdza aktywacji ani autoryzacji. Kontrola wersji uruchamia lokalne CLI po zgodzie. Pobieranie obejmuje wyłącznie archiwum npm HyperFrames 0.10.51, sprawdza rozmiar, SHA-512 i deklarację licencji. Brak automatycznej instalacji zależności, aktualizacji i rollbacku. Testowano weryfikację z lokalnej kopii, bez pobierania.
 - Jeden proces serwera. Historia jest ładowana do pamięci, bez paginacji i retencji. Dziennik dotyczy zmian statusów etapów, bez strumienia stdout. Przed ponowieniem sprawdź miejsce na dysku.
+
+### Pozostały zakres specyfikacji 0.2.0
+
+| Obszar | Brakująca funkcja lub weryfikacja |
+| --- | --- |
+| Rezultaty i edytor | Import materiałów audio, wideo i dokumentów. Powiązanie importowanych oryginałów z ZIP projektu. Porty z typami danych dla wszystkich bloków. |
+| Produkcja filmowa | Sceny AI i modelowane 3D. Osobna ścieżka napisów do włączania w odtwarzaczu. Obsługa własnych ścieżek muzycznych i efektów. |
+| Agenci i integracje | Próby z rzeczywistym kontem Claude Code i Codex oraz z lokalnym modelem Whisper. Adaptery wykonawcze Gemini, ComfyUI, Remotion, Blender i MCP Video. |
+| Zależności | Instalacja pełnego łańcucha po zatwierdzeniu, sprawdzanie zgodności wersji pozostałych narzędzi i raportowanie wyniku instalacji. |
+| Wykonanie | Dziennik komunikatów narzędzi i postęp w obrębie pojedynczego renderu. |
 
 ## Pierwszy workflow
 
