@@ -23,7 +23,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,10 +60,10 @@ class Workflow(BaseModel):
 class RunRequest(BaseModel):
     workflow: Workflow
     mode: Literal["preview", "execute"] = "preview"
-    allow_external_ai: bool = False
+    allow_external_ai: StrictBool = False
 
 class Decision(BaseModel):
-    approve: bool
+    approve: StrictBool
 
 
 def init_db():
@@ -92,6 +92,8 @@ def validate(w: Workflow) -> list[str]:
             raise ValueError("Zarezerwowany lub powtórzony identyfikator")
         if not isinstance(data.get("label",""),str) or not isinstance(node.get("position",{}),dict):
             raise ValueError("Niepoprawna nazwa lub pozycja")
+        if any(not isinstance(data.get(k,""),str) for k in ("engine","provider","animation","format","transition","style")):
+            raise ValueError("Niepoprawne parametry tekstowe")
         if data["kind"]=="video" and data.get("engine")=="hyperframes":
             film.composition(film.Film.model_validate(data))
         if data["kind"]=="video" and data.get("engine")!="hyperframes":
@@ -180,6 +182,14 @@ def package(consent: Decision):
     threading.Thread(target=transfer,daemon=True).start()
     return progress()
 
+@app.post("/api/validate")
+def validate_import(workflow: Workflow):
+    try:
+        return {"order":validate(workflow)}
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+
+
 @app.get("/api/workflows")
 def list_workflows():
     with closing(sqlite3.connect(DB)) as db, db:
@@ -224,6 +234,9 @@ def restore():
     for row, in rows:
         run = json.loads(row)
         run["allow_external_ai"] = False
+        if run["status"] in ("queued", "running") and run["position"]==len(run["order"]):
+            run.update(status="done",finished=time.time())
+            checkpoint(run)
         if run["status"] in ("queued", "running"):
             run.update(status="failed", error="Przerwano przez restart serwera")
             checkpoint(run)
@@ -259,7 +272,7 @@ def run_agent(provider: str, prompt: str, folder: Path):
     if provider == "claude":
         args = [binary, "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan"]
     else:
-        args = [binary, "--ask-for-approval", "never", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"]
+        args = [binary, "--ask-for-approval", "never", "-c", "features.shell_tool=false", "-c", "mcp_servers={}", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"]
     result = subprocess_checked(args, folder, stdin=prompt, timeout=180)
     if not result: raise RuntimeError("Agent returned no text")
     return {"text": result[:16000], "note": f"Response from {provider} (planning only)"}
@@ -268,7 +281,7 @@ def run_agent(provider: str, prompt: str, folder: Path):
 class Proposal(BaseModel):
     provider: Literal["claude","codex"]
     brief: str = Field(min_length=1,max_length=4000)
-    consent: Literal[True,False] = False
+    consent: StrictBool = False
 
 
 @app.post("/api/propose")
@@ -332,7 +345,7 @@ def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str)
         meta=json.loads(subprocess_checked([ffprobe,"-v","error","-show_entries",
              "stream=codec_name,width,height,r_frame_rate:format=duration","-of","json","video.mp4"],folder,timeout=30))
         return dict(text=data["text"],note="Render HyperFrames",metadata=meta,
-                    artifact=f"/api/runs/{run_id}/artifacts/{node_id}",source="index.html")
+                    artifact=f"/api/runs/{run_id}/artifacts/{node_id}",source="index.html",sound=bool(data.get("music") or data.get("effects")))
     duration = int(data.get("duration", 5))
     if not 1 <= duration <= 30: raise ValueError("Duration must be between 1 and 30 seconds")
     size = {"9:16": (720,1280), "16:9": (1280,720), "1:1": (720,720)}.get(data.get("format", "9:16"))
@@ -454,7 +467,12 @@ def advance(run_id: str):
             elif kind == "approval":
                 with LOCK:
                     if run["status"]=="cancelled": return
-                    run["steps"][nid] = {"state":"waiting", "result":{"text":previous, "note":"Wymagana akceptacja"}}
+                    following = [nodes[e["target"]]["data"] for e in workflow["edges"] if e["source"]==nid]
+                    review = [dict(kind=d["kind"],label=d.get("label") or d["kind"],
+                                   text=d.get("text",""),engine=d.get("engine") or d.get("provider"))
+                              for d in following]
+                    run["steps"][nid] = {"state":"waiting", "review":review,
+                                         "result":{"text":previous, "note":"Wymagana akceptacja"}}
                     run["status"] = "waiting"; run["waiting_node"] = nid; checkpoint(run)
                 return
             elif kind == "agent":
@@ -533,6 +551,8 @@ def retry(run_id: str):
         if any(n["data"]["kind"]=="agent" and n["data"].get("provider","manual")!="manual"
                for n in run["workflow"]["nodes"]):
             raise HTTPException(409,"Agent zewnętrzny wymaga nowego uruchomienia i zgody")
+        if sum(r["status"] in {"queued","running","waiting"} for r in RUNS.values()) >= 8:
+            raise HTTPException(429,"Limit aktywnych wykonań")
         run.pop("error",None)
         run.update(status="queued")
         checkpoint(run)
@@ -547,8 +567,13 @@ def decide(run_id: str, decision: Decision):
         if not run: raise HTTPException(404,"Run not found")
         if run["status"] != "waiting": raise HTTPException(409,"Run is not waiting")
         if not decision.approve:
-            run["status"] = "rejected"; checkpoint(run); return {"status":"rejected"}
-        run["steps"][run.pop("waiting_node")]["state"] = "done"
+            run["steps"][run.pop("waiting_node")]["state"]="rejected"
+            run.update(status="rejected",finished=time.time())
+            checkpoint(run)
+            return {"status":"rejected"}
+        gate=run["steps"][run.pop("waiting_node")]
+        gate["state"]="done"
+        gate["result"]["note"]="Zatwierdzono"
         run["position"] += 1; run["status"] = "queued"; checkpoint(run)
     threading.Thread(target=advance,args=(run_id,),daemon=True).start()
     return {"status":"queued"}
@@ -620,7 +645,7 @@ def archive(run_id: str | None = None, project: bool = False):
                                 raise HTTPException(409,"Nie można wyeksportować źródła")
                             z.write(source,prefix+nid+"/index.html")
                             audio=path.with_name("sound.wav")
-                            if audio.is_file() and audio.resolve()==audio:
+                            if result.get("sound") and audio.is_file() and audio.resolve()==audio:
                                 z.write(audio,prefix+nid+"/sound.wav")
         return FileResponse(target,filename="studio.zip",media_type="application/zip",
                             background=BackgroundTask(target.unlink))

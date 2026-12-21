@@ -54,3 +54,6 @@ edges and settings, enforces an approval before media, then revalidates the DAG.
 Adapter reports describe detection and missing requirements separately from authentication. Read-only inventory never
 returns MCP arguments or environment values. POST /api/package accepts only consent. The pinned tarball is verified
 before atomic staging. No extraction, package scripts or automatic installation.
+
+Approval snapshots contain the preceding text and immediate successor labels, prompts and engines.
+Restart clears external consent. A decision requires a JSON boolean. Imported graphs are validated before editing.

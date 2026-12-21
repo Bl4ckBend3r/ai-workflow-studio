@@ -143,6 +143,23 @@ class WorkflowTests(unittest.TestCase):
         self.assertAlmostEqual(float(meta["format"]["duration"]),2,delta=0.1)
         self.assertEqual(len(meta["streams"]),2)
 
+    def test_gate_restart(self):
+        from backend import main
+        data=wf("brief","approval","export")
+        data["nodes"][2]["data"]["label"]="Dokument końcowy"
+        rid=client.post("/api/runs",json={"workflow":data,"mode":"execute","allow_external_ai":True}).json()["id"]
+        wait_for(rid,("waiting",))
+        main.RUNS.pop(rid)
+        main.restore()
+        self.assertFalse(main.RUNS[rid]["allow_external_ai"])
+        state=client.get("/api/runs/"+rid).json()
+        self.assertEqual(state["steps"]["n1"]["review"][0]["label"],"Dokument końcowy")
+        self.assertEqual(client.post("/api/runs/"+rid+"/decision",json={"approve":"true"}).status_code,422)
+        client.post("/api/runs/"+rid+"/decision",json={"approve":True})
+        self.assertEqual(wait_for(rid)["status"],"done")
+        data["edges"].append({"source":"n2","target":"n1"})
+        self.assertEqual(client.post("/api/validate",json=data).status_code,422)
+
     def test_persistence(self):
         data=wf('brief','output')
         r=client.post('/api/workflows',json=data); self.assertEqual(r.status_code,201)
