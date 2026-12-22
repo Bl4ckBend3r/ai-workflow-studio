@@ -18,6 +18,27 @@ Menedżer modeli. Panel Narzędzia i modele pokazuje pliki ComfyUI, katalog mode
 
 Generator scen. Lokalny ComfyUI uzupełnia brakujące obrazy i zachowuje przypisane media. Blok zapisuje storyboard i oś czasu dla Reel, pokazuje postęp scen i generuje wybrane warianty w osobnym wykonaniu. Testy korzystają z zamockowanego API. Lokalny serwer ComfyUI był niedostępny.
 
-Image-to-Video. Szablony Wan 2.2 5B i LTX-Video 2B, konfigurowalny preset VRAM, wspólna kolejka ComfyUI oraz cache. MP4 zweryfikowane przez FFprobe trafia do wyników i portu Reel. Przetestowano z zamockowanym API i lokalnym FFmpeg. Rzeczywista inferencja niezweryfikowana z powodu niedostępnego ComfyUI.
+Image-to-Video. Szablony Wan 2.2 5B i LTX-Video 2B, konfigurowalny preset VRAM, wspólna kolejka ComfyUI oraz cache. MP4 zweryfikowane przez FFprobe trafia do wyników i portu Reel. W testach regresji użyto zamockowanego API i lokalnego FFmpeg.
 
-Text-to-Video. Wan 2.2 5B i LTX-Video 2B przyjmują prompt bezpośrednio, z portu Tekst albo ze sceny storyboardu. Blok współdzieli kolejkę, kontrolę VRAM i publikację MP4 z Image-to-Video. Testy obejmują zamockowane ComfyUI i rzeczywiste FFmpeg. Lokalna inferencja pozostaje niezweryfikowana.
+Text-to-Video. Wan 2.2 5B i LTX-Video 2B przyjmują prompt bezpośrednio, z portu Tekst albo ze sceny storyboardu. Blok współdzieli kolejkę, kontrolę VRAM i publikację MP4 z Image-to-Video. W testach regresji użyto zamockowanego ComfyUI i rzeczywistego FFmpeg.
+
+Walidacja na żywo Image-to-Video i Text-to-Video. ComfyUI 0.49.0, RTX 4060 Ti 16 GB. Preset oszczędny 512 × 320, 16 FPS, 10 kroków i cel 1 s. Czasy ComfyUI pochodzą z historii zadań, czasy Studio obejmują publikację MP4, a `nvidia-smi` mierzy zajętość całej karty.
+
+| Model i tryb | ComfyUI | Studio | VRAM baza → szczyt |
+|---|---:|---:|---:|
+| LTX 2B I2V | 12,47 s | 13,83 s | 8 328 → 15 616 MiB |
+| LTX 2B T2V | 10,93 s | 12,31 s | 1 649 → 15 674 MiB |
+| Wan 2.2 5B I2V | 18,78 s | 20,17 s | 1 710 → 15 848 MiB |
+| Wan 2.2 5B T2V | 16,29 s | 17,72 s | 1 581 → 15 666 MiB |
+
+Wszystkie źródłowe MP4 to H.264, 512 × 320, 16 FPS i 17 klatek. Przeglądarka zdekodowała podglądy, a SHA-256 pobranych plików zgadzało się z artefaktami. Powtórki zwróciły identyczne bajty z cache bez nowych zadań ComfyUI. Reel wyrenderował cztery klipy H.264 360 × 640, 24 FPS i 1 s. Klatki Reel porównano ze źródłowymi. Pierwszą próbę LTX T2V zatrzymała kontrola wolnego VRAM po I2V (około 1,4 GiB). Wagi zwolniono przez `/free` przy pustej kolejce przed powtórką LTX T2V i przed obiema próbami Wan.
+
+Zatwierdzony transfer modeli wyniósł 34 273 537 229 B (34,27 GB), w tym 16 128 570 524 B dla LTX i 18 144 966 705 B dla Wan. Przed pobraniem dysk instalacji miał około 396 GB wolnego. Zweryfikowano rozmiary i SHA-256 wszystkich plików z oficjalnych, przypiętych rewizji.
+
+| Folder ComfyUI | Plik | Rozmiar (B) |
+|---|---|---:|
+| `checkpoints` | [ltx-video-2b-v0.9.5.safetensors](https://huggingface.co/Lightricks/LTX-Video/resolve/8984fa25007f376c1a299016d0957a37a2f797bb/ltx-video-2b-v0.9.5.safetensors) | 6 340 729 500 |
+| `text_encoders` | [t5xxl_fp16.safetensors](https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors) | 9 787 841 024 |
+| `diffusion_models` | [wan2.2_ti2v_5B_fp16.safetensors](https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors) | 9 999 658 848 |
+| `vae` | [wan2.2_vae.safetensors](https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors) | 1 409 400 960 |
+| `text_encoders` | [umt5_xxl_fp8_e4m3fn_scaled.safetensors](https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/ddc3310a3aea914622253a6ef0f14b114ef62f3d/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors) | 6 735 906 897 |
