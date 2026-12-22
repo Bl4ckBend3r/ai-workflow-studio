@@ -8,6 +8,7 @@ from backend.artifacts import FORMATS
 from backend.tool_resolver import resolve_tool
 from backend.processes import run_command
 from backend.reel_audio import parse_srt, parse_words
+from backend.storyboard import build as build_storyboard
 
 MB = 1024 * 1024
 LIMITS = {"image": 30 * MB, "audio": 200 * MB, "video": 1024 * MB, "subtitles": 2 * MB, "json": 2 * MB}
@@ -32,7 +33,7 @@ def extension(name: str) -> str:
     suffix = Path(name).suffix[1:].lower()
     suffix = "jpg" if suffix == "jpeg" else suffix
     if suffix not in SIGNATURES and suffix not in ("srt","json"):
-        raise ValueError("Obsługiwane pliki: PNG, JPG, WEBP, MP4, MOV, WEBM, WAV, MP3, M4A, OGG, FLAC, SRT i JSON ze słowami")
+        raise ValueError("Obsługiwane pliki: PNG, JPG, WEBP, MP4, MOV, WEBM, WAV, MP3, M4A, OGG, FLAC, SRT i JSON")
     return suffix
 
 
@@ -64,9 +65,16 @@ def store(root: Path, temporary: Path, name: str) -> dict:
     if suffix == "srt":
         metadata = dict(cues=len(parse_srt(temporary.read_text(encoding="utf-8-sig"))))
     elif suffix == "json":
-        words = parse_words(temporary)
-        metadata = dict(words=len(words))
-        temporary.write_text(json.dumps({"words": words}, ensure_ascii=False), encoding="utf-8")
+        value = json.loads(temporary.read_text(encoding="utf-8-sig"))
+        if isinstance(value, dict) and value.get("version")==1 and "scenes" in value:
+            board, _ = build_storyboard(value["scenes"], "")
+            metadata = dict(scenes=len(board["scenes"]),duration=board["duration"])
+            value = board
+        else:
+            words = parse_words(temporary)
+            metadata = dict(words=len(words))
+            value = {"words": words}
+        temporary.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
     else:
         with temporary.open("rb") as handle:
             if not SIGNATURES[suffix][1](handle.read(16)):

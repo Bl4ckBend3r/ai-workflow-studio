@@ -78,6 +78,12 @@ Identyczne żądania korzystają z lokalnego cache. Po zastąpieniu pliku checkp
 
 Panel **Narzędzia i modele** odczytuje z ComfyUI checkpointy, modele dyfuzji, VAE, enkodery i LoRA. Katalog wiąże pliki z profilami Studio i przykładami ComfyUI tylko na podstawie znanych nazw. Szacowany VRAM odnosi się do wskazanego profilu. Rekomendacje wykorzystują wolny VRAM zgłoszony przez serwer. Workflow wideo Wan można otworzyć w ComfyUI. Katalog udostępnia odnośniki do źródeł i licencji. [SDXL Base](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) · [SDXL Turbo](https://huggingface.co/stabilityai/sdxl-turbo) · [Przykłady Wan 2.1](https://comfyanonymous.github.io/ComfyUI_examples/wan/)
 
+### Generator scen storyboardu
+
+Połącz port **JSON** bloku **Storyboard** z blokiem **Generator scen**. Możesz też zaimportować JSON w wersji 1. Tablica `scenes` zawiera wpisy z polami `id`, `text`, `visualPrompt` i `duration` w sekundach. Studio nada brakujące ID według kolejności. Ustaw wspólny styl, checkpoint i ziarno bazowe. Aby zachować własny obraz lub klip, przypisz jego blok w scenie (pole `mediaSource` w JSON) i podłącz go do Generatora scen.
+
+Generator wykonuje lokalne zadania ComfyUI kolejno i używa cache dla każdej sceny. Podłącz jego **Oś czasu** oraz używane porty **Obraz** i **Wideo** do **Produkcji rolki**. Warstwy obrazu i wideo ustawione w Produkcji rolki mają pierwszeństwo. Podglądy i błędy są widoczne w edytorze i Historii. Polecenie **Generuj wybrane sceny** tworzy osobny wynik storyboardu z nowymi wariantami zaznaczonych scen i zachowuje pozostałe pliki.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

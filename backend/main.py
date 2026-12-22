@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, media, model_manager, ports, reel, storyboard
+from backend import acceleration, artifacts, catalog, comfyui, film, media, model_manager, ports, reel, scene_generator, storyboard
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"reel","media","storyboard","file","image","text_to_image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"reel","media","storyboard","scene_generator","file","image","text_to_image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -70,6 +70,9 @@ class RunRequest(BaseModel):
 
 class Decision(BaseModel):
     approve: StrictBool
+
+class RegenerateScenes(BaseModel):
+    scenes: list[str] = Field(min_length=1, max_length=storyboard.MAX_SCENES)
 
 
 def init_db():
@@ -111,8 +114,10 @@ def validate(w: Workflow) -> list[str]:
             storyboard.scenes_of(data["board"])
         if data["kind"]=="reel":
             reel.Settings.model_validate(data.get("reel", {}))
-        if data["kind"]=="text_to_image":
+        if data["kind"] in {"text_to_image","scene_generator"}:
             comfyui.Settings.model_validate(data.get("comfy", {}))
+        if data["kind"]=="scene_generator":
+            scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
         if data["kind"]=="transcribe" and data.get("device","cpu") not in ("auto","cpu","gpu"):
             raise ValueError("Urządzenie Whisper: Auto, CPU lub GPU")
         if data["kind"]=="media" and data.get("asset"):
@@ -150,6 +155,8 @@ def validate(w: Workflow) -> list[str]:
         inputs=[t for _, _, t in incoming[n["id"]]]
         if n["data"]["kind"]=="reel" and not set(inputs).intersection({"timeline","json"}):
             raise ValueError("Połącz oś czasu storyboardu z Produkcją rolki")
+        if n["data"]["kind"]=="scene_generator" and inputs.count("json") != 1:
+            raise ValueError("Podłącz jeden storyboard JSON do Generatora scen")
         if n["data"]["kind"]=="transcribe" and len(inputs)!=1:
             raise ValueError("Transkrypcja wymaga jednego źródła")
         if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or len(inputs)>8
@@ -308,7 +315,8 @@ def history():
 
 
 def public_run(run: dict):
-    return json.loads(json.dumps({k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai"}}))
+    exposed = {k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai", "sceneSource"}}
+    return json.loads(json.dumps(dict(exposed,total=len(run["order"]))))
 
 
 def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, timeout: int = 180, env=None):
@@ -524,6 +532,42 @@ def write_storyboard(folder, scenes, timeline):
         (folder/name).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
 
 
+def generate_scenes(run, nid, data, received):
+    folder = DATA/"runs"/run["id"]/nid
+    folder.mkdir(parents=True,exist_ok=True)
+    selected = None
+    if source := run.get("sceneSource"):
+        with LOCK:
+            earlier = RUNS[source["run"]]
+            inputs = artifacts.of_step(DATA, earlier["id"], nid, earlier["steps"][nid])
+        selected = set(source["scenes"])
+        boards = [item for item in inputs if item["filename"]=="storyboard.json"]
+    else:
+        inputs = [item for _, item in received]
+        boards = [item for port, item in received if port=="json" and item["type"]=="json"]
+    if len(boards)!=1:
+        raise ValueError("Generator scen wymaga jednego pliku storyboardu JSON")
+    board = scene_generator.load(DATA, boards[0])
+
+    def notify(entry, phase, **details):
+        state = dict(id=entry["id"], index=entry["index"], phase=phase,
+                     manual=bool(entry.get("mediaSource")), **details)
+        with LOCK:
+            rows = run["steps"][nid].setdefault("scenes", {})
+            if rows.get(entry["id"]) != state:
+                rows[entry["id"]] = state
+                checkpoint(run)
+
+    params = comfyui.Settings.model_validate(data.get("comfy", {}))
+    style = scene_generator.Settings.model_validate(data.get("sceneGenerator", {})).style
+    populated, timeline, visuals = scene_generator.populate(
+        DATA, run["id"], nid, board, inputs, params, style, notify, selected)
+    write_storyboard(folder, populated, timeline)
+    metadata = dict(scenes=len(populated["scenes"]), duration=populated["duration"])
+    result = dict(text="", filename="storyboard.json", note="Storyboard z mediami scen", metadata=metadata)
+    return result, [(folder/"timeline.json","timeline",metadata)], visuals
+
+
 def advance(run_id: str):
     with LOCK:
         run = RUNS[run_id]
@@ -544,10 +588,11 @@ def advance(run_id: str):
                 run["steps"][nid] = {"state":"running"}
                 run["status"] = "running"
                 checkpoint(run)
-            previous = input_text(run, nid)
-            received = collect(run, nid) if run["mode"]=="execute" else []
-            extra = []
-            parents = [run["steps"][e["source"]] for e in workflow["edges"] if e["target"]==nid]
+            previous = "" if kind=="scene_generator" else input_text(run, nid)
+            received = collect(run, nid) if run["mode"]=="execute" and not run.get("sceneSource") else []
+            extra, forwarded = [], []
+            parents = [run["steps"][e["source"]] for e in workflow["edges"]
+                       if e["target"]==nid and not run.get("sceneSource")]
             if any(p["state"]=="skipped" or p.get("result",{}).get("stop") for p in parents):
                 with LOCK:
                     if event.is_set():
@@ -571,6 +616,8 @@ def advance(run_id: str):
                     extra.append((folder/"timeline.json","timeline",result["metadata"]))
             elif run["mode"] == "preview":
                 result = {"text": data.get("text", "") or previous, "note": f"Symulacja bloku {kind} bez uruchamiania narzędzi."}
+            elif kind == "scene_generator":
+                result, extra, forwarded = generate_scenes(run,nid,data,received)
             elif kind in ("brief","file"): result = {"text":data.get("text", "")}
             elif kind == "media":
                 source, record = media.find(DATA, data.get("asset"))
@@ -693,12 +740,14 @@ def advance(run_id: str):
                 result.update(filename=filename, size=path.stat().st_size, created=path.stat().st_mtime,
                               url=f"/api/runs/{run_id}/artifacts/{nid}")
                 own = [(path,None,result.get("metadata")),*extra]
-                result["artifacts"] = [artifacts.describe(DATA,p,run_id,nid,meta,kind=t) for p,t,meta in own]
+                result["artifacts"] = [artifacts.describe(DATA,p,run_id,nid,meta,kind=t) for p,t,meta in own] + forwarded
                 if ports.outputs(data) == ["any"]:
                     result["artifacts"] += [item for _, item in received if item["type"]!="text"]
             with LOCK:
                 if run["status"]=="cancelled": return
-                run["steps"][nid] = {"state":"done", "input":previous, "result":result}; run["position"] += 1; checkpoint(run)
+                run["steps"][nid].update(state="done",input=previous,result=result)
+                run["position"] += 1
+                checkpoint(run)
         with LOCK:
             if run["status"]!="cancelled":
                 run.update(status="done",finished=time.time())
@@ -707,7 +756,8 @@ def advance(run_id: str):
         with LOCK:
             if run["status"]=="cancelled": return
             run["status"] = "failed"; run["error"] = str(e)[:2500]
-            if run["position"] < len(run["order"]): run["steps"][run["order"][run["position"]]] = {"state":"failed", "error":run["error"]}
+            if run["position"] < len(run["order"]):
+                run["steps"].setdefault(run["order"][run["position"]],{}).update(state="failed",error=run["error"])
 
             checkpoint(run)
     finally:
@@ -722,12 +772,35 @@ def start_run(request: RunRequest):
     except ValueError as e: raise HTTPException(422,str(e)) from e
     i = uuid.uuid4().hex
     run = {"id":i,"mode":request.mode,"status":"queued","workflow":request.workflow.model_dump(),"order":order,"position":0,"allow_external_ai":request.allow_external_ai,"steps":{},"started":time.time()}
+    return enqueue_run(run)
+
+
+def enqueue_run(run):
     with LOCK:
         if sum(r["status"] in {"queued","running","waiting"} for r in RUNS.values()) >= 8: raise HTTPException(429,"Too many active runs")
-        RUNS[i] = run
+        RUNS[run["id"]] = run
         checkpoint(run)
-    threading.Thread(target=advance,args=(i,),daemon=True).start()
-    return {"id":i}
+    threading.Thread(target=advance,args=(run["id"],),daemon=True).start()
+    return {"id":run["id"]}
+
+
+@app.post("/api/runs/{run_id}/scenes/{node_id}/regenerate",status_code=202)
+def regenerate_scenes(run_id: str, node_id: str, request: RegenerateScenes):
+    with LOCK:
+        source = RUNS.get(run_id)
+        if not source or node_id not in source["steps"]:
+            raise HTTPException(404,"Brak generatora scen w tym wykonaniu")
+        step = source["steps"][node_id]
+        if source["status"] in {"running","waiting","queued"} or step["state"]!="done" or not step.get("scenes"):
+            raise HTTPException(409,"Zakończ generowanie storyboardu przed ponowną próbą")
+        ids = set(request.scenes)
+        if len(ids)!=len(request.scenes) or any(
+                sid not in step["scenes"] or step["scenes"][sid]["manual"] for sid in ids):
+            raise HTTPException(422,"Wybierz unikalne sceny wygenerowane przez ComfyUI")
+        run = dict(id=uuid.uuid4().hex, mode="execute", status="queued", workflow=source["workflow"],
+                   order=[node_id], position=0, allow_external_ai=False, steps={}, started=time.time(),
+                   sceneSource=dict(run=run_id, scenes=request.scenes))
+        return enqueue_run(run)
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str):
@@ -791,8 +864,18 @@ def decide(run_id: str, decision: Decision):
 def artifact(run_id: str, node_id: str, artifact: str | None = None):
     if not ID.fullmatch(run_id) or not ID.fullmatch(node_id): raise HTTPException(404)
     with LOCK:
-        if run_id not in RUNS or RUNS[run_id]["steps"].get(node_id,{}).get("state") != "done": raise HTTPException(404)
-    path = registered(RUNS[run_id], node_id, artifact)
+        run = RUNS.get(run_id)
+        if not run:
+            raise HTTPException(404)
+        step = run["steps"].get(node_id,{})
+        if step.get("state")=="done":
+            path = registered(run,node_id,artifact)
+        else:
+            item = next((scene["artifact"] for scene in step.get("scenes",{}).values()
+                         if scene.get("artifact",{}).get("id")==artifact and artifact), None)
+            if not item:
+                raise HTTPException(404)
+            path = artifact_path(item)
     return local_file(path, path.name)
 
 
@@ -859,12 +942,14 @@ def safe_config(w):
     nodes = [{"id":n["id"], "position":{k:v for k,v in n.get("position",{}).items()
                                       if k in ("x","y") and isinstance(v,(float,int))},
               "data":{**{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))},
-                      **({"board":[dict(text=x["text"],duration=x["duration"]) for x in n["data"]["board"]]}
+                      **({"board":[scene.model_dump(exclude_defaults=True) for scene in storyboard.scenes_of(n["data"]["board"])]}
                          if n["data"]["kind"]=="storyboard" and n["data"].get("board") else {}),
                       **({"reel":reel.Settings.model_validate(n["data"].get("reel",{})).model_dump()}
                          if n["data"]["kind"]=="reel" else {}),
                       **({"comfy":comfyui.Settings.model_validate(n["data"].get("comfy",{})).model_dump()}
-                         if n["data"]["kind"]=="text_to_image" else {})}}
+                         if n["data"]["kind"] in {"text_to_image","scene_generator"} else {}),
+                      **({"sceneGenerator":scene_generator.Settings.model_validate(n["data"].get("sceneGenerator",{})).model_dump()}
+                         if n["data"]["kind"]=="scene_generator" else {})}}
              for n in w["nodes"]]
     return {"name":w["name"],"nodes":nodes,"edges":[
         {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}

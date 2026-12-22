@@ -15,6 +15,7 @@
     "media": {"in": [], "out": []},
     "agent": {"in": ["text"], "out": ["text"]},
     "storyboard": {"in": ["text", "json"], "out": ["json", "timeline", "text"]},
+    "scene_generator": {"in": ["json", "image", "video"], "out": ["timeline", "json", "image", "video"]},
     "image": {"in": ["text"], "out": ["image", "text"]},
     "text_to_image": {"in": ["text"], "out": ["image", "text"]},
     "audio": {"in": ["text"], "out": ["audio", "text"]},

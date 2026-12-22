@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -19,6 +20,7 @@ from backend.processes import Cancelled, cancel_event, check_cancelled
 DEFAULT = "http://127.0.0.1:8188"
 PNG_LIMIT = 32 * 1024**2
 CACHE_LOCKS = [threading.Lock() for _ in range(32)]
+GPU_LOCK = threading.Lock()
 OUTPUT = "7"
 DEFAULT_SAMPLER = "euler"
 
@@ -289,19 +291,27 @@ def write_png(path: Path, data: bytes):
             temporary.unlink(missing_ok=True)
 
 
-def generate(settings, client, folder, cache, progress):
+@contextmanager
+def generation_lock(lock, progress, phase):
+    while not lock.acquire(timeout=0.25):
+        check_cancelled()
+        progress(phase,None)
+    try:
+        check_cancelled()
+        yield
+    finally:
+        lock.release()
+
+
+def generate(settings, client, folder, cache, progress, *, filename="image.png"):
     if not settings.prompt or not settings.model:
         raise ValueError("Text-to-Image wymaga promptu i wybranego modelu")
     key = hashlib.sha256(json.dumps([client.origin,workflow(settings,"studio")],sort_keys=True).encode()).hexdigest()
-    filename = folder/"image.png"
+    output = folder/filename
     cache.mkdir(parents=True,exist_ok=True)
     target = cache/(key+".png")
     lock = CACHE_LOCKS[int(key[:2],16)%len(CACHE_LOCKS)]
-    while not lock.acquire(timeout=0.25):
-        check_cancelled()
-        progress("cache_wait",None)
-    try:
-        check_cancelled()
+    with generation_lock(lock, progress, "cache_wait"):
         if target.is_file() and target.resolve()==target and target.stat().st_size<=PNG_LIMIT:
             data = target.read_bytes()
             try:
@@ -309,32 +319,35 @@ def generate(settings, client, folder, cache, progress):
             except ComfyError:
                 pass
             else:
-                write_png(filename,data)
+                write_png(output,data)
                 return True
-        if settings.model not in client.models():
-            raise ValueError("Wybrany checkpoint nie jest dostępny w lokalnym ComfyUI")
-        if settings.sampler != DEFAULT_SAMPLER and settings.sampler not in client.samplers():
-            raise ValueError("Wybrany sampler nie jest dostępny w lokalnym ComfyUI")
+        with generation_lock(GPU_LOCK, progress, "gpu_wait"):
+            infer(settings, client, target, output, progress)
+        return False
+
+
+def infer(settings, client, target, output, progress):
+    if settings.model not in client.models():
+        raise ValueError("Wybrany checkpoint nie jest dostępny w lokalnym ComfyUI")
+    if settings.sampler != DEFAULT_SAMPLER and settings.sampler not in client.samplers():
+        raise ValueError("Wybrany sampler nie jest dostępny w lokalnym ComfyUI")
+    check_cancelled()
+    request_id = str(uuid.uuid4())
+    prefix = "studio_"+uuid.UUID(request_id).hex
+    job = request_id
+    try:
+        job = client.submit(settings,request_id,prefix)
+        progress("queued",None)
+        result = client.wait(job,progress)
+        progress("download",None)
+        data = client.image(result,prefix)
+        check_png(data,settings)
         check_cancelled()
-        request_id = str(uuid.uuid4())
-        prefix = "studio_"+uuid.UUID(request_id).hex
-        job = request_id
-        try:
-            job = client.submit(settings,request_id,prefix)
-            progress("queued",None)
-            result = client.wait(job,progress)
-            progress("download",None)
-            data = client.image(result,prefix)
-            check_png(data,settings)
-            check_cancelled()
-            write_png(target,data)
-            write_png(filename,data)
-            return False
-        except Cancelled:
-            progress("cancel_"+client.cancel(job),None)
-            raise
-        except ComfyError:
-            client.cancel(job)
-            raise
-    finally:
-        lock.release()
+        write_png(target,data)
+        write_png(output,data)
+    except Cancelled:
+        progress("cancel_"+client.cancel(job),None)
+        raise
+    except ComfyError:
+        client.cancel(job)
+        raise

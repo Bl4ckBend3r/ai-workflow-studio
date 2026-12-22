@@ -90,8 +90,7 @@ def timeline(board, clock=None):
         raise ValueError("Podłącz storyboard w wersji 1")
     entries = board.get("scenes")
     scenes = storyboard.scenes_of(entries)
-    scene_ids = [entry.get("id") for entry in entries]
-    if scene_ids != [f"scene-{index:02}" for index in range(1, len(scenes)+1)]:
+    if any(scene.id is None for scene in scenes):
         raise ValueError("Identyfikatory scen storyboardu są niespójne")
     if clock is None:
         return scenes
@@ -129,7 +128,7 @@ def local_asset(root, item):
     return path
 
 
-def compile_scenes(settings, scenes, inputs, root, ffprobe, folder):
+def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entries=()):
     by_source, assigned, descriptors = defaultdict(list), defaultdict(list), {}
     for _, item in inputs:
         by_source[item["node"]].append(item)
@@ -160,6 +159,22 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder):
                 track = "video" if placement.role == "video" else "audio"
                 layer["length"] = length_of(info, track)
         assigned[placement.scene].append(layer)
+
+    visuals = {(item["node"], item["id"]): item for _, item in inputs if item["type"] in ("image","video")}
+    for i, entry in enumerate(board_entries, 1):
+        ref = entry.get("visualAsset")
+        if ref is None or any(layer["role"] in ("image","video") for layer in assigned[i]):
+            continue
+        item = visuals.get((ref.get("node"), ref.get("id"))) if isinstance(ref, dict) and all(
+            isinstance(ref.get(k), str) for k in ("node","id")) else None
+        if not item:
+            raise ValueError(f"Scena {entry['id']}: połącz port obrazu lub wideo Generatora scen")
+        path = local_asset(root, item)
+        layer = dict(role=item["type"], start=0, end=None, offset=0, gain=1,
+                     fadeIn=0, fadeOut=0, path=path, node=item["node"])
+        if item["type"]=="video":
+            layer["length"] = length_of(media.probe(path,path.suffix[1:]),"video")
+        assigned[i].append(layer)
 
     if settings.voice != "none":
         missing = [i for i in range(1, len(scenes)+1) if not any(x["role"]=="voice" for x in assigned[i])]
@@ -226,7 +241,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder):
             captions = []
         for cue in captions:
             cue["words"] = [w for w in words if cue["start"] <= w["start"] < cue["end"]]
-        output.append(dict(scene=i, duration=duration, frames=frames, camera=camera,
+        output.append(dict(scene=i, id=scene.id or f"scene-{i:02}", duration=duration, frames=frames, camera=camera,
                            captions=sorted(captions,key=lambda cue:cue["start"]), layers=final_layers))
     if sum(s["duration"] for s in output) > storyboard.MAX_SECONDS:
         raise ValueError("Gotowa rolka przekracza 600 s")
@@ -411,7 +426,8 @@ def render(settings, received, root, folder):
         raise ValueError("Podłącz jedną oś czasu bloku Storyboard")
     if len(clocks)>1:
         raise ValueError("Podłącz tylko jedną oś czasu")
-    scenes = timeline(read_json(boardpath), read_json(local_asset(root,clocks[0])) if clocks else None)
+    board = read_json(boardpath)
+    scenes = timeline(board, read_json(local_asset(root,clocks[0])) if clocks else None)
     tools = {name:resolve_tool(name) for name in ("ffmpeg","ffprobe","hyperframes")}
     chrome = resolve_tool("chrome")
     if not all(tools.values()) or not chrome:
@@ -424,7 +440,7 @@ def render(settings, received, root, folder):
     for name in ("ffmpeg","ffprobe"):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
     versions["browser"] = (browser.stat().st_size, browser.stat().st_mtime_ns)
-    compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder)
+    compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",compiled,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking)
     encoding = assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
@@ -435,7 +451,7 @@ def render(settings, received, root, folder):
     for scene in compiled:
         end = start+scene["duration"]
         layers = [{k:v for k,v in x.items() if k not in ("path","length")} for x in scene["layers"]]
-        clips.append(dict(scene=f"scene-{scene['scene']:02}",start=start,end=end,duration=scene["duration"],layers=layers))
+        clips.append(dict(scene=scene["id"],start=start,end=end,duration=scene["duration"],layers=layers))
         start = end
     chart = dict(version=1, duration=start, tracks=[dict(type="scenes",clips=clips)])
     chart_path = folder/"reel-timeline.json"

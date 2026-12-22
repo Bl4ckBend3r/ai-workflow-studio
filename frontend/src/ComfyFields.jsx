@@ -1,7 +1,7 @@
 import React from 'react'
 import {Connection,useComfyStatus} from './ComfyStatus.jsx'
 
-export default function ComfyFields({api, value = {}, change, disabled}) {
+export default function ComfyFields({api, value = {}, change, disabled, sceneMode = false}) {
   const connection = useComfyStatus(api)
   const models = connection.status?.models ?? []
   const options = connection.status?.checkpointOptions ?? models.map(value => ({value}))
@@ -10,7 +10,7 @@ export default function ComfyFields({api, value = {}, change, disabled}) {
   const selectedSampler = value.sampler || 'euler'
   const edit = (name, next) => change({...value, [name]:next})
   const numbers = [
-    ['seed','Ziarno',0,0,Number.MAX_SAFE_INTEGER,1],
+    ['seed',sceneMode?'Ziarno bazowe':'Ziarno',0,0,Number.MAX_SAFE_INTEGER,1],
     ['width','Szerokość',512,256,2048,8],
     ['height','Wysokość',512,256,2048,8],
     ['steps','Kroki',20,1,60,1],
@@ -18,10 +18,10 @@ export default function ComfyFields({api, value = {}, change, disabled}) {
   ]
   return <fieldset className="film" disabled={disabled}>
     <Connection {...connection}/>
-    <label>Prompt
+    {!sceneMode && <label>Prompt
       <textarea rows={3} maxLength={4000} value={value.prompt || ''}
         placeholder="Puste pole użyje treści z portu Tekst" onChange={e => edit('prompt',e.target.value)}/>
-    </label>
+    </label>}
     <label>Negatywny prompt
       <textarea rows={2} maxLength={4000} value={value.negative || ''} onChange={e => edit('negative',e.target.value)}/>
     </label>

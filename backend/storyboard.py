@@ -6,11 +6,15 @@ from pydantic import BaseModel, Field
 
 MAX_SCENES = 60
 MAX_SECONDS = 600
+SCENE_ID = r"^[a-zA-Z0-9_-]{1,80}$"
 
 
 class Scene(BaseModel):
     text: str = Field(min_length=1, max_length=500)
     duration: float = Field(ge=0.5, le=60, allow_inf_nan=False)
+    id: str | None = Field(default=None, pattern=SCENE_ID)
+    visualPrompt: str = Field(default="", max_length=3000)
+    mediaSource: str | None = Field(default=None, pattern=SCENE_ID)
 
 
 def reading_time(text):
@@ -42,11 +46,14 @@ def scenes_of(items):
     try:
         scenes = [Scene.model_validate(item) for item in items]
     except ValueError as exc:
-        raise ValueError("Scena wymaga tekstu do 500 znaków i czasu od 0,5 do 60 s") from exc
+        raise ValueError("Niepoprawne pola sceny (tekst, czas, ID, prompt lub źródło obrazu)") from exc
     if any(not scene.text.strip() for scene in scenes):
         raise ValueError("Scena wymaga tekstu do 500 znaków i czasu od 0,5 do 60 s")
     if sum(scene.duration for scene in scenes) > MAX_SECONDS:
         raise ValueError(f"Storyboard może trwać do {MAX_SECONDS} s")
+    ids = [scene.id or f"scene-{index:02}" for index, scene in enumerate(scenes, 1)]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Identyfikatory scen muszą być unikalne")
     return scenes
 
 
@@ -55,8 +62,13 @@ def build(board, text):
     scenes = scenes_of(board or parse(text))
     listed, clips, start = [], [], 0.0
     for index, scene in enumerate(scenes, 1):
-        sid, length = f"scene-{index:02}", round(scene.duration, 3)
-        listed.append(dict(id=sid, index=index, text=scene.text.strip(), duration=length))
+        sid, length = scene.id or f"scene-{index:02}", round(scene.duration, 3)
+        entry = dict(id=sid, index=index, text=scene.text.strip(), duration=length)
+        if scene.visualPrompt.strip():
+            entry["visualPrompt"] = scene.visualPrompt.strip()
+        if scene.mediaSource:
+            entry["mediaSource"] = scene.mediaSource
+        listed.append(entry)
         clips.append(dict(scene=sid, start=start, end=round(start + length, 3), duration=length))
         start = clips[-1]["end"]
     return (dict(version=1, duration=start, scenes=listed),
