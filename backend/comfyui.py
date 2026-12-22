@@ -86,8 +86,8 @@ class Client:
         display_host = f"[{self.host}]" if ":" in self.host else self.host
         self.origin = f"http://{display_host}:{self.port}"
 
-    def request(self, method, path, body=None, limit=2*1024**2):
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=7)
+    def request(self, method, path, body=None, limit=2*1024**2, *, timeout=7):
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         try:
             headers = {"Content-Type":"application/json"} if body is not None else {}
             conn.request(method, path, json.dumps(body) if body is not None else None, headers)
@@ -106,8 +106,8 @@ class Client:
         finally:
             conn.close()
 
-    def json(self, method, path, body=None):
-        raw = self.request(method, path, body)
+    def json(self, method, path, body=None, **options):
+        raw = self.request(method, path, body, **options)
         try:
             data = json.loads(raw) if raw else {}
             if not isinstance(data, dict):
@@ -168,9 +168,25 @@ class Client:
     def wait(self, job, progress, timeout=600):
         deadline = time.monotonic()+timeout
         last = None
-        while time.monotonic()<deadline:
+
+        def remaining():
             check_cancelled()
-            record = self.json("GET",f"/history/{job}").get(job)
+            seconds = deadline-time.monotonic()
+            if seconds <= 0:
+                raise ComfyError("Przekroczono limit oczekiwania na ComfyUI")
+            return seconds
+
+        def poll(path):
+            try:
+                result = self.json("GET",path,timeout=min(7,remaining()))
+            except ComfyError:
+                remaining()
+                raise
+            remaining()
+            return result
+
+        while True:
+            record = poll(f"/history/{job}").get(job)
             if isinstance(record,dict):
                 status = record.get("status") or {}
                 if not isinstance(status,dict):
@@ -186,7 +202,7 @@ class Client:
                     raise ComfyError(f"Generowanie w ComfyUI zakończyło się błędem{detail}")
                 if status.get("completed") is True or record.get("outputs"):
                     return record
-            queue = self.json("GET","/queue")
+            queue = poll("/queue")
             running = job in queue_ids(queue.get("queue_running",[]))
             pending = queue_ids(queue.get("queue_pending",[]))
             phase = ("running",None) if running else ("queued",pending.index(job)+1 if job in pending else None)
@@ -194,12 +210,11 @@ class Client:
                 progress(*phase)
                 last = phase
             event = cancel_event.get()
+            pause = min(0.7,remaining())
             if event is None:
-                time.sleep(0.7)
+                time.sleep(pause)
             else:
-                event.wait(0.7)
-        check_cancelled()
-        raise ComfyError("Przekroczono limit oczekiwania na ComfyUI")
+                event.wait(pause)
 
     def image(self, record, prefix):
         try:

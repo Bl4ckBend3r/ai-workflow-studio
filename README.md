@@ -70,9 +70,9 @@ Import mediów kopiuje plik do `studio-data/media` po sprawdzeniu rozszerzenia, 
 
 ## Lokalny ComfyUI
 
-Uruchom własny ComfyUI i przejdź do **Narzędzia i modele**. Studio sprawdza połączenie, lokalne checkpointy i urządzenie serwera. Domyślny adres to `http://127.0.0.1:8188`. Ustaw `STUDIO_COMFYUI_URL` przed startem backendu, jeśli serwer nasłuchuje na innym porcie loopback.
+Uruchom własny ComfyUI i przejdź do **Integracje**. Studio sprawdza połączenie, lokalne checkpointy i urządzenie serwera. Domyślny adres to `http://127.0.0.1:8188`. Ustaw `STUDIO_COMFYUI_URL` przed startem backendu, jeśli serwer nasłuchuje na innym porcie loopback.
 
-Dodaj blok **Text-to-Image**, wybierz model i ustaw prompt, negatywny prompt, ziarno, rozdzielczość i kroki. Wynik PNG można pobrać lub przekazać portem obrazu do kolejnego bloku. Studio wysyła stały graf z wbudowanych węzłów i korzysta wyłącznie z dostępnych checkpointów. Dziennik pokazuje stan kolejki i wykonania. Nowsze serwery przyjmują anulowanie konkretnego zadania, a starsze pozwalają usunąć własne zadanie oczekujące. [Dokumentacja API ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)
+Adapter wykonuje zapisane lub importowane workflow z blokiem `text_to_image`. Studio wysyła stały graf z wbudowanych węzłów i rejestruje wynik PNG jako artefakt z portem obrazu. GUI udostępnia diagnostykę w panelu Integracje. Dziennik pokazuje stan kolejki i wykonania. Nowsze serwery przyjmują anulowanie konkretnego zadania, a starsze pozwalają usunąć własne zadanie oczekujące. [Dokumentacja API ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)
 
 Identyczne żądania korzystają z lokalnego cache. Po zastąpieniu pliku checkpointu użyj nowej nazwy modelu, aby odróżnić wyniki.
 

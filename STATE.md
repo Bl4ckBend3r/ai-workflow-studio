@@ -10,4 +10,4 @@ Whisper z rzeczywistym modelem nadal jest niezweryfikowany. Napisy trafiają do 
 
 Akceleracja GPU. **Narzędzia i modele** sprawdzają CUDA, wolny VRAM, FP16 i rzeczywiste kodowanie NVENC. Whisper obsługuje Auto, CPU i GPU. Zapisane bloki bez wyboru używają CPU, a Auto może ponowić na CPU. Reel opcjonalnie koduje końcowy MP4 przez NVENC z rezerwą libx264. Test sprzętowy NVENC na RTX 4060 Ti przeszedł.
 
-ComfyUI. Lokalny adapter loopback obsługuje wykrywanie, checkpointy, VRAM, kolejkę, anulowanie, cache i artefakty PNG z bloku Text-to-Image. Weryfikacja obejmuje atrapę API. Na starszym serwerze anulowanie usuwa oczekujące zadanie i nie przerywa aktywnej generacji.
+ComfyUI. Panel Integracje pokazuje połączenie, checkpointy i GPU. Adapter loopback obsługuje zapisywane artefakty PNG, cache i polling z limitem czasu. Zapisane workflow zachowują obsługę `text_to_image`. Testy korzystają z atrapy API.

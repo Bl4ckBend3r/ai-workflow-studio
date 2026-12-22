@@ -29,7 +29,7 @@ class MockAPI:
         self.prompt = None
         self.polls = 0
 
-    def request(self, method, path, body=None, limit=None):
+    def request(self, method, path, body=None, limit=None, **options):
         self.calls.append((method,path,body))
         if path=="/system_stats":
             value = dict(system={},devices=[dict(name="GPU",type="cuda",vram_free=1024,vram_total=2048)])
@@ -109,6 +109,18 @@ class ComfyTests(unittest.TestCase):
         self.assertEqual(status["models"],[])
         self.assertIn("modeli",status["error"])
         self.assertEqual(comfyui.queue_ids([[3,"last"],[1,"first"],[2,"second"]]),["first","second","last"])
+
+    def test_poll_deadline_limits_requests_and_waiting(self):
+        adapter = comfyui.Client()
+        phases = []
+        elapsed = [0.0]
+        with (patch.object(adapter,"json",return_value={}) as request,
+              patch.object(comfyui.time,"monotonic",side_effect=lambda:elapsed[0]),
+              patch.object(comfyui.time,"sleep",side_effect=lambda seconds:elapsed.__setitem__(0,elapsed[0]+seconds))):
+            with self.assertRaisesRegex(comfyui.ComfyError,"limit oczekiwania"):
+                adapter.wait("job",lambda *phase:phases.append(phase),timeout=0.03)
+        self.assertIn(("queued",None),phases)
+        self.assertTrue(all(0 < call.kwargs["timeout"] <= 0.03 for call in request.call_args_list))
 
     def test_connectivity_generation_typed_image_and_cache(self):
         api = MockAPI()
