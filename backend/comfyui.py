@@ -20,6 +20,7 @@ DEFAULT = "http://127.0.0.1:8188"
 PNG_LIMIT = 32 * 1024**2
 CACHE_LOCKS = [threading.Lock() for _ in range(32)]
 OUTPUT = "7"
+DEFAULT_SAMPLER = "euler"
 
 
 class Settings(BaseModel):
@@ -32,6 +33,8 @@ class Settings(BaseModel):
     width: int = Field(default=512, ge=256, le=2048, multiple_of=8, strict=True)
     height: int = Field(default=512, ge=256, le=2048, multiple_of=8, strict=True)
     steps: int = Field(default=20, ge=1, le=60, strict=True)
+    cfg: float = Field(default=7.0, ge=0, le=100, allow_inf_nan=False, strict=True)
+    sampler: str = Field(default=DEFAULT_SAMPLER, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
 
     @field_validator("model")
     @classmethod
@@ -73,7 +76,7 @@ def workflow(settings, prefix):
         "3": node("CLIPTextEncode", clip=["1",1], text=settings.negative),
         "4": node("EmptyLatentImage", width=settings.width, height=settings.height, batch_size=1),
         "5": node("KSampler", model=["1",0], positive=["2",0], negative=["3",0], latent_image=["4",0],
-                  sampler_name="euler", scheduler="normal", cfg=7.0, denoise=1.0,
+                  sampler_name=settings.sampler, scheduler="normal", cfg=settings.cfg, denoise=1.0,
                   seed=settings.seed, steps=settings.steps),
         "6": node("VAEDecode", samples=["5",0], vae=["1",2]),
         OUTPUT: node("SaveImage", images=["6",0], filename_prefix=prefix),
@@ -116,17 +119,24 @@ class Client:
         except ValueError as exc:
             raise ComfyError("Niepoprawna odpowiedź JSON z ComfyUI") from exc
 
-    def models(self):
-        info = self.json("GET", "/object_info/CheckpointLoaderSimple")
+    def choices(self, node, key):
+        info = self.json("GET",f"/object_info/{node}")
         try:
-            field = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"]
+            field = info[node]["input"]["required"][key]
             # Older releases expose a literal choice list, newer schemas can use COMBO.
             choices = field[0] if isinstance(field[0], list) else field[1]["options"]
             if not isinstance(choices, list):
                 raise ValueError
         except (ValueError, KeyError, TypeError, IndexError) as exc:
-            raise ComfyError("ComfyUI nie udostępnia listy checkpointów") from exc
-        return sorted({name for name in choices if isinstance(name,str) and 0 < len(name) <= 240})
+            raise ComfyError(f"ComfyUI nie udostępnia opcji {key}") from exc
+        return {name for name in choices if isinstance(name,str) and name}
+
+    def models(self):
+        return sorted(name for name in self.choices("CheckpointLoaderSimple","ckpt_name") if len(name)<=240)
+
+    def samplers(self):
+        return sorted(name for name in self.choices("KSampler","sampler_name")
+                      if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",name))
 
     def status(self):
         stats = self.json("GET","/system_stats")
@@ -137,11 +147,16 @@ class Client:
                  freeBytes=memory(device.get("vram_free")), totalBytes=memory(device.get("vram_total")))
             for device in stats["devices"][:8] if isinstance(device,dict)
         ]
-        report = dict(connected=True, endpoint=self.origin, devices=devices, models=[])
+        report = dict(connected=True, endpoint=self.origin, devices=devices, models=[], samplers=[])
         try:
             report["models"] = self.models()
         except ComfyError as exc:
             report["error"] = str(exc)
+        try:
+            report["samplers"] = self.samplers()
+        except ComfyError:
+            # Keep the legacy Euler graph available when sampler introspection is absent.
+            pass
         return report
 
     def submit(self, settings, job_id, prefix):
@@ -286,6 +301,8 @@ def generate(settings, client, folder, cache, progress):
                 return True
         if settings.model not in client.models():
             raise ValueError("Wybrany checkpoint nie jest dostępny w lokalnym ComfyUI")
+        if settings.sampler != DEFAULT_SAMPLER and settings.sampler not in client.samplers():
+            raise ValueError("Wybrany sampler nie jest dostępny w lokalnym ComfyUI")
         check_cancelled()
         request_id = str(uuid.uuid4())
         prefix = "studio_"+uuid.UUID(request_id).hex

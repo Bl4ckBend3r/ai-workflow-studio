@@ -7,7 +7,7 @@ import zlib
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from backend import comfyui
+from backend import artifacts, comfyui, reel
 from test_workflow import client, wait_for
 
 
@@ -35,6 +35,8 @@ class MockAPI:
             value = dict(system={},devices=[dict(name="GPU",type="cuda",vram_free=1024,vram_total=2048)])
         elif path=="/object_info/CheckpointLoaderSimple":
             value = dict(CheckpointLoaderSimple=dict(input=dict(required=dict(ckpt_name=[["model.safetensors"],{}]))))
+        elif path=="/object_info/KSampler":
+            value = {"KSampler":{"input":{"required":{"sampler_name":["COMBO",{"options":["euler","dpmpp_2m"]}]}}}}
         elif path=="/prompt":
             self.prompt, self.job = body["prompt"],body["prompt_id"]
             value = {"prompt_id":self.job}
@@ -92,7 +94,7 @@ class ComfyTests(unittest.TestCase):
             http.request.assert_called_once()
 
     def test_invalid_workflow_parameters_and_simulation(self):
-        for invalid in (dict(width=513),dict(seed=-1),dict(model="../a"),dict(graph={})):
+        for invalid in (dict(width=513),dict(seed=-1),dict(model="../a"),dict(graph={}),dict(cfg=101),dict(sampler="../custom")):
             response = client.post("/api/validate",json=graph(**invalid))
             self.assertEqual(response.status_code,422,response.text)
         with patch.object(comfyui.Client,"request",side_effect=AssertionError("network not expected")):
@@ -129,6 +131,7 @@ class ComfyTests(unittest.TestCase):
             status = client.get("/api/comfyui").json()
             self.assertTrue(status["connected"])
             self.assertEqual(status["models"],["model.safetensors"])
+            self.assertIn("dpmpp_2m",status["samplers"])
             self.assertEqual(status["devices"][0]["freeBytes"],1024)
             first = wait_for(start(graph(seed=17)))
             self.assertEqual(first["status"],"done",first.get("error"))
@@ -138,6 +141,8 @@ class ComfyTests(unittest.TestCase):
             self.assertFalse(first_result["metadata"]["cacheHit"])
             self.assertEqual(api.prompt["3"]["inputs"]["text"],"szum")
             self.assertEqual(api.prompt["5"]["inputs"]["seed"],17)
+            self.assertEqual(api.prompt["5"]["inputs"]["cfg"],7.0)
+            self.assertEqual(api.prompt["5"]["inputs"]["sampler_name"],"euler")
             self.assertEqual(len(api.prompt),7)
             second = wait_for(start(graph(seed=17)))
             self.assertTrue(second["steps"]["picture"]["result"]["metadata"]["cacheHit"])
@@ -145,6 +150,53 @@ class ComfyTests(unittest.TestCase):
             other = wait_for(start(graph(seed=18)))
             self.assertFalse(other["steps"]["picture"]["result"]["metadata"]["cacheHit"])
             self.assertEqual(sum(p=="/prompt" for _,p,_ in api.calls),2)
+
+    def test_cfg_and_sampler_are_validated_and_part_of_the_cache_key(self):
+        api = MockAPI()
+        with patch.object(comfyui.Client,"request",side_effect=api.request), patch.dict(
+                os.environ,{"STUDIO_COMFYUI_URL":"http://127.0.0.1:38191"}):
+            options = {"cfg":4.5,"sampler":"dpmpp_2m"}
+            run = wait_for(start(graph(**options)))
+            self.assertEqual(run["status"],"done",run.get("error"))
+            self.assertEqual(api.prompt["5"]["inputs"]["cfg"],4.5)
+            self.assertEqual(api.prompt["5"]["inputs"]["sampler_name"],"dpmpp_2m")
+            for other in ({"cfg":5,"sampler":"dpmpp_2m"},{"cfg":4.5,"sampler":"euler"}):
+                run = wait_for(start(graph(**other)))
+                self.assertFalse(run["steps"]["picture"]["result"]["metadata"]["cacheHit"])
+            blocked = wait_for(start(graph(sampler="unknown")))
+            self.assertIn("sampler",blocked["error"])
+            self.assertEqual(sum(path=="/prompt" for _,path,_ in api.calls),3)
+
+    def test_generated_png_is_delivered_to_reel_scene(self):
+        api = MockAPI()
+        data = graph()
+        data["nodes"] += [
+            {"id":"board","data":{"kind":"storyboard","board":[{"text":"Kadr","duration":1}]}},
+            {"id":"reel","data":{"kind":"reel","reel":{"placements":[
+                {"scene":1,"role":"image","source":"picture"}]}}},
+        ]
+        data["edges"] = [
+            {"source":"board","target":"reel","sourceHandle":"timeline","targetHandle":"timeline"},
+            {"source":"picture","target":"reel","sourceHandle":"image","targetHandle":"image"},
+        ]
+        verified = []
+
+        def verify_input(settings, received, root, folder):
+            image = next(item for port,item in received if port=="image")
+            self.assertEqual(artifacts.locate(root,image).read_bytes(),png())
+            compiled = reel.compile_scenes(settings,[reel.storyboard.Scene(text="Kadr",duration=1)],
+                                           received,root,None,folder)
+            self.assertEqual(compiled[0]["layers"][0]["path"],artifacts.locate(root,image))
+            verified.append(image)
+            raise RuntimeError("Stop after verifying the Reel input")
+
+        with patch.object(comfyui.Client,"request",side_effect=api.request), patch.object(
+                reel,"render",side_effect=verify_input), patch.dict(
+                    os.environ,{"STUDIO_COMFYUI_URL":"http://127.0.0.1:38192"}):
+            result = wait_for(start(data))
+        self.assertEqual(result["steps"]["picture"]["state"],"done")
+        self.assertEqual(result["error"],"Stop after verifying the Reel input")
+        self.assertEqual(verified[0]["type"],"image")
 
     def test_error_and_unknown_checkpoint(self):
         api = MockAPI("error")

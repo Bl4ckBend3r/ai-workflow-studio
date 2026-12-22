@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react'
 
-function useComfyStatus(api) {
+export function useComfyStatus(api) {
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(false)
   const refresh = async () => {
@@ -17,7 +17,7 @@ function useComfyStatus(api) {
   return {status, busy, refresh}
 }
 
-function Connection({status, busy, refresh}) {
+export function Connection({status, busy, refresh}) {
   return <div>
     {status?.endpoint && <p><code>{status.endpoint}</code></p>}
     {status?.connected && <p>Połączono · {status.models.length} lokalnych checkpointów</p>}
