@@ -1,11 +1,11 @@
 """Bounded local hardware probes and media device selection."""
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 from typing import Literal
 
+from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, run_command
 
 Device = Literal["auto", "cpu", "gpu"]
@@ -55,7 +55,7 @@ def whisper_python(binary: str | None) -> str | None:
         command = match[1].decode("utf-8", errors="replace").strip('"')
         if command.startswith("/usr/bin/env "):
             name = command.split()[-1]
-            return shutil.which(name)
+            return resolve_tool(name)
         candidate = Path(command)
         if candidate.is_absolute() and candidate.is_file():
             return str(candidate)
@@ -91,13 +91,13 @@ def nvenc_status(ffmpeg: str | None, cwd: Path):
 
 
 def report(cwd: Path):
-    whisper = shutil.which("whisper")
+    whisper = resolve_tool("whisper")
     python = whisper_python(whisper)
     return dict(
         cuda=torch_status(python or sys.executable, cwd),
         cudaRuntime="whisper" if python else "studio",
         whisperDetected=bool(whisper), whisperRuntimeKnown=bool(python),
-        nvenc=nvenc_status(shutil.which("ffmpeg"), cwd),
+        nvenc=nvenc_status(resolve_tool("ffmpeg"), cwd),
     )
 
 
@@ -120,7 +120,7 @@ def transcribe(binary, recording, model, folder, mode: Device, runner=run_comman
     def invoke(selected, fp16):
         runner([binary,str(recording),"--model",str(model),"--output_format","all","--language","pl",
                 "--device",selected,"--fp16",str(fp16),"--word_timestamps","True"],
-               folder, timeout=300)
+               folder, timeout=300, env=tool_environment("ffmpeg","ffprobe"))
 
     try:
         invoke(device, half)

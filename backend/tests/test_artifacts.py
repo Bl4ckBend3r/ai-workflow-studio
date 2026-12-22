@@ -294,7 +294,7 @@ class MediaTests(unittest.TestCase):
         home = ROOT / "home"
         (home / ".cache/whisper").mkdir(parents=True)
         (home / ".cache/whisper/base.pt").touch()
-        with (patch.object(main.shutil, "which", return_value="whisper"), patch.object(main.Path, "home", return_value=home),
+        with (patch.object(main, "resolve_tool", return_value="whisper"), patch.object(main.Path, "home", return_value=home),
               patch.object(main, "subprocess_checked", side_effect=whisper)):
             run = execute(data)
         self.assertEqual(run["status"], "done", run.get("error"))

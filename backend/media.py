@@ -1,11 +1,11 @@
 """Import local images, recordings and audio: allowlist, signature, size limit and FFprobe check."""
 import json
 import re
-import shutil
 import uuid
 from pathlib import Path
 
 from backend.artifacts import FORMATS
+from backend.tool_resolver import resolve_tool
 from backend.processes import run_command
 from backend.reel_audio import parse_srt, parse_words
 
@@ -37,7 +37,7 @@ def extension(name: str) -> str:
 
 
 def probe(path: Path, suffix: str) -> dict:
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = resolve_tool("ffprobe")
     if not ffprobe:
         raise ValueError("Import wymaga FFprobe w PATH")
     kind = FORMATS[suffix][0]

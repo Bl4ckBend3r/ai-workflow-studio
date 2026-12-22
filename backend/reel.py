@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend import acceleration, artifacts, media, narration, reel_audio, reel_visual, storyboard
+from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, check_cancelled, run_command
 
 SECONDS = Annotated[float, Field(ge=0, le=600, allow_inf_nan=False)]
@@ -411,11 +412,13 @@ def render(settings, received, root, folder):
     if len(clocks)>1:
         raise ValueError("Podłącz tylko jedną oś czasu")
     scenes = timeline(read_json(boardpath), read_json(local_asset(root,clocks[0])) if clocks else None)
-    tools = {name:shutil.which(name) for name in ("ffmpeg","ffprobe","hyperframes")}
-    browser = Path(os.getenv("HYPERFRAMES_BROWSER_PATH",""))
-    if not all(tools.values()) or not browser.is_file():
+    tools = {name:resolve_tool(name) for name in ("ffmpeg","ffprobe","hyperframes")}
+    chrome = resolve_tool("chrome")
+    if not all(tools.values()) or not chrome:
         raise ValueError("Produkcja rolki wymaga HyperFrames, FFmpeg, FFprobe i lokalnego Chrome")
-    env = dict(os.environ,HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
+    browser = Path(chrome)
+    env = dict(tool_environment("node","ffmpeg","ffprobe"), HYPERFRAMES_BROWSER_PATH=chrome,
+               HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
     versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{})}
     versions["hyperframes"] = run_command([tools["hyperframes"],"--version"],folder,env=env,timeout=15)
     for name in ("ffmpeg","ffprobe"):

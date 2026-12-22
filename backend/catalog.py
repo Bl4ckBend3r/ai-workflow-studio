@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -14,6 +13,8 @@ import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+from backend.tool_resolver import resolve_tool
 
 PACKAGE = dict(version="0.10.51", license="Apache-2.0", size=9254176,
                source="https://registry.npmjs.org/hyperframes/-/hyperframes-0.10.51.tgz",
@@ -28,12 +29,12 @@ class Adapter:
     requirements: tuple[str,...] = ()
 
     def report(self):
-        missing = [k for k in (self.name,*self.requirements) if not shutil.which(k)]
-        if self.name=="hyperframes" and not Path(os.getenv("HYPERFRAMES_BROWSER_PATH","")).is_file():
-            missing.append("HYPERFRAMES_BROWSER_PATH")
+        paths = {tool:resolve_tool(tool) for tool in (self.name,*self.requirements)}
+        missing = [tool for tool,path in paths.items() if not path]
         if self.name=="whisper" and not (Path.home()/".cache/whisper/base.pt").is_file():
             missing.append("base.pt")
         return dict(name=self.name,source=self.source,installed=self.name not in missing,
+                    path=paths[self.name],dependencyPaths={tool:paths[tool] for tool in self.requirements},
                     missing=missing,capability=self.capability,authenticated=None,tested=False)
 
 
@@ -44,7 +45,9 @@ def catalog(sources):
         "whisper":("Transkrypcja PL · model lokalny",("ffmpeg",)),
         "ffmpeg":("PNG i wideo",("ffprobe",)),
         "ffprobe":("Metadane filmów",()),
-        "hyperframes":("Sceny HTML · Node ≥22.19",("node","ffmpeg","ffprobe")),
+        "hyperframes":("Sceny HTML · Node ≥22.19",("node","ffmpeg","ffprobe","chrome")),
+        "chrome":("Przeglądarka do renderowania",()),
+        "npm":("Kompilacja frontendu",("node",)),
     }
     return [Adapter(name,url,*descriptions.get(name,())).report() for name,url in sources.items()]
 
@@ -105,7 +108,7 @@ def inventory():
 def versions():
     result={}
     for name in ("node","ffmpeg","ffprobe","blender"):
-        exe=shutil.which(name)
+        exe=resolve_tool(name)
         if not exe:
             continue
         try:

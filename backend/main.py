@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend import acceleration, artifacts, catalog, film, media, ports, reel, storyboard
+from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
 import json
@@ -10,7 +11,6 @@ import tempfile
 from starlette.background import BackgroundTask
 import os
 import re
-import shutil
 import sqlite3
 from contextlib import closing
 import subprocess
@@ -37,6 +37,7 @@ KINDS = {"reel","media","storyboard","file","image","audio","edit","condition","
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
+TOOLS.update(chrome="https://www.google.com/chrome/",npm="https://docs.npmjs.com/")
 TOOLS.update(whisper="https://github.com/openai/whisper",blender="https://www.blender.org/download/",
              gemini="https://github.com/google-gemini/gemini-cli",remotion="https://www.remotion.dev/",
              **{"mcp-video":"https://modelcontextprotocol.io/"})
@@ -158,7 +159,7 @@ def validate(w: Workflow) -> list[str]:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "0.3.0"}
+    return {"status": "ok", "version": "0.3.0", "service": "ai-workflow-studio"}
 
 @app.get("/api/tools")
 def tools():
@@ -286,13 +287,13 @@ def public_run(run: dict):
     return json.loads(json.dumps({k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai"}}))
 
 
-def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, timeout: int = 180):
-    return run_command(args, cwd, stdin=stdin, timeout=timeout)
+def subprocess_checked(args: list[str], cwd: Path, stdin: str | None = None, timeout: int = 180, env=None):
+    return run_command(args, cwd, stdin=stdin, timeout=timeout, env=env)
 
 
 def run_agent(provider: str, prompt: str, folder: Path):
     if provider == "manual": return {"text": prompt, "note": "Przygotowano prompt bez użycia modelu."}
-    binary = shutil.which(provider)
+    binary = resolve_tool(provider)
     if not binary: raise RuntimeError(f"{provider} CLI not found; configure it first")
     if provider == "claude":
         args = [binary, "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan"]
@@ -402,7 +403,7 @@ def proposal_graph(plan):
 
 def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str):
     """Produce a basic animated title card, not generative AI footage."""
-    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    ffmpeg, ffprobe = resolve_tool("ffmpeg"), resolve_tool("ffprobe")
     if not ffmpeg or not ffprobe: raise RuntimeError("FFmpeg and FFprobe are required")
     if data.get("engine")=="hyperframes":
         film.render(data,folder)
@@ -433,7 +434,7 @@ def render_video(data: dict, text: str, folder: Path, run_id: str, node_id: str)
 def montage(run,nid,clips,previous):
     folder=DATA/"runs"/run["id"]/nid
     folder.mkdir(parents=True,exist_ok=True)
-    ffmpeg,ffprobe=shutil.which("ffmpeg"),shutil.which("ffprobe")
+    ffmpeg,ffprobe=resolve_tool("ffmpeg"),resolve_tool("ffprobe")
     if not ffmpeg or not ffprobe:
         raise ValueError("Wymagany FFmpeg i FFprobe")
     args=[ffmpeg,"-v","error","-y"]
@@ -576,7 +577,7 @@ def advance(run_id: str):
                 folder.mkdir(parents=True,exist_ok=True)
                 caption = (data.get("text") or previous or "Studio")[:60]
                 if kind=="image":
-                    binary = shutil.which("ffmpeg")
+                    binary = resolve_tool("ffmpeg")
                     if not binary:
                         raise ValueError("Dodaj FFmpeg do PATH")
                     (folder/"caption.txt").write_text(caption,encoding="utf-8")
@@ -588,7 +589,7 @@ def advance(run_id: str):
                     film.soundtrack(folder/"sound.wav",film.Film(scenes=1,duration=4,text="Audio",music=True))
                     result=dict(filename="sound.wav",text="Melodia 4 s")
             elif kind == "transcribe":
-                binary=shutil.which("whisper")
+                binary=resolve_tool("whisper")
                 model=Path.home()/".cache"/"whisper"/"base.pt"
                 if not binary or not model.is_file():
                     raise ValueError("Wymagany Whisper CLI i lokalny model base.pt")

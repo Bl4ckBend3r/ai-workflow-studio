@@ -1,10 +1,9 @@
 """Offline HyperFrames composition. No project content is evaluated as script."""
 import html
-import os
-import shutil
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Literal
+from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import check_cancelled, run_command
 from backend.narration import windows_speech
 
@@ -100,18 +99,20 @@ def composition(f: Film):
 
 def render(data, folder: Path):
     f = Film.model_validate(data)
-    binary = shutil.which("hyperframes")
-    if not binary or not Path(os.getenv("HYPERFRAMES_BROWSER_PATH","")).is_file():
-        raise ValueError("Dodaj HyperFrames do PATH i ustaw HYPERFRAMES_BROWSER_PATH na lokalny Chrome.")
+    binary = resolve_tool("hyperframes")
+    browser = resolve_tool("chrome")
+    if not binary or not browser:
+        raise ValueError("Render wymaga HyperFrames i Chrome. Sprawdź listę Integracje.")
     (folder/"index.html").write_text(composition(f),encoding="utf-8")
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = resolve_tool("ffmpeg")
     if not ffmpeg:
         raise ValueError("Dodaj FFmpeg do PATH")
     if f.voice != "none":
         windows_speech(folder, f.text.strip().splitlines(), f.voice, f.duration, ffmpeg)
     args = [binary,"render",".","--fps",str(f.fps),"--workers","1","--output","video.mp4"]
-    run_command(args, folder, env=dict(os.environ, HYPERFRAMES_NO_TELEMETRY="1",
-                                      HYPERFRAMES_CHROME_SANDBOX="1"), timeout=360)
+    env = dict(tool_environment("node","ffmpeg","ffprobe"), HYPERFRAMES_BROWSER_PATH=browser,
+               HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
+    run_command(args, folder, env=env, timeout=360)
 
     has_soundtrack = f.music or f.effects
     if has_soundtrack:

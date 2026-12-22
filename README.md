@@ -26,6 +26,8 @@ Cache MP4 scen w `studio-data/cache/reel-v3/` uwzględnia parametry, skróty uż
 
 ## Uruchomienie na Windows (PowerShell)
 
+Jeśli masz już środowisko `.venv` i zależności frontendu, uruchom `.\start.ps1`. Skrypt wykryje lokalne narzędzia i poda wspólny adres GUI i API. Użyj `.\start.ps1 -Port 8010`, aby wybrać inny port, `-SkipBuild` z istniejącym buildem lub `-Check`, aby sprawdzić konfigurację bez startu. Jeśli port jest zajęty, skrypt zgłosi konflikt.
+
 Wymagania: Python 3.12+, Node.js 22.19+ z npm; FFmpeg i FFprobe w PATH do rzeczywistego renderu. Claude i Codex są opcjonalne, muszą być zainstalowane i zalogowane indywidualnie. Nie zmieniaj zasad zabezpieczeń systemu.
 
 ```powershell
@@ -42,7 +44,7 @@ cd ..
 
 Otwórz http://127.0.0.1:8000. W produkcyjnym buildzie jeden proces obsługuje UI i API. Wciśnij Ctrl+C, aby zatrzymać serwer.
 
-W development: uruchom backend jak wyżej (bez konieczności budowania frontendu), a w osobnym terminalu `cd frontend` i `npm.cmd run dev`. Używaj http://127.0.0.1:5173.
+W development uruchom backend oraz `npm.cmd run dev` w katalogu frontend. Używaj http://127.0.0.1:5173. Dla backendu na niestandardowym porcie ustaw `$env:STUDIO_API_PORT` na ten sam numer przed startem Vite.
 
 Jeżeli korzystasz z przenośnego Node.js lub FFmpeg, upewnij się, że wybrana wersja jest widoczna w PATH **przed** startem serwera. `Integracje` pokazują wykryte CLI.
 
