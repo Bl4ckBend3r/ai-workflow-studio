@@ -1,4 +1,4 @@
-"""Fixed, local ComfyUI Image-to-Video workflows for Wan 2.2 and LTX-Video."""
+"""Fixed, local ComfyUI video workflows for Wan 2.2 and LTX-Video."""
 import hashlib
 import json
 import math
@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import comfyui, media, model_manager, reel
+from backend import comfyui, media, model_manager, reel, storyboard
 from backend.processes import check_cancelled, run_command
 from backend.tool_resolver import resolve_tool
 
@@ -66,6 +66,28 @@ class Settings(BaseModel):
         return math.ceil(model.vram_gib + 2.5 * max(volume-1, 0))
 
 
+class TextSettings(Settings):
+    strength: None = None
+    sceneId: str | None = Field(default=None, pattern=storyboard.SCENE_ID)
+
+    def for_scene(self, board):
+        scenes = storyboard.scenes_of(board["scenes"])
+        if self.sceneId is None and len(scenes)>1:
+            raise ValueError("Wybierz ID sceny ze storyboardu")
+        for index, scene in enumerate(scenes, 1):
+            sid = scene.id or f"scene-{index:02}"
+            if self.sceneId is not None and self.sceneId!=sid:
+                continue
+            duration = self.duration if self.duration is not None else scene.duration
+            if not 1<=duration<=5:
+                raise ValueError("Ustaw czas klipu od 1 do 5 s dla wybranej sceny")
+            return self.model_copy(update={
+                "sceneId":sid, "duration":duration,
+                "prompt":self.prompt or scene.visualPrompt.strip() or scene.text.strip(),
+            })
+        raise ValueError(f"Brak sceny {self.sceneId} w storyboardzie")
+
+
 def build(settings, files, source, prefix):
     """Only Studio-owned native ComfyUI nodes. Prompts are text inputs."""
     def node(kind, **inputs):
@@ -75,20 +97,22 @@ def build(settings, files, source, prefix):
     width, height, fps, frames = settings.geometry()
     steps = settings.steps or (20 if wan else 30)
     cfg = settings.cfg or (5 if wan else 3)
+    geometry = dict(width=width,height=height,length=frames,batch_size=1)
     graph = {
-        "image":node("LoadImage",image=source),
-        "first":node("ImageFromBatch",image=["image",0],batch_index=0,length=1),
         "clip":node("CLIPLoader",clip_name=files["text_encoders"],type="wan" if wan else "ltxv",device="default"),
         "pos":node("CLIPTextEncode",clip=["clip",0],text=settings.prompt),
         "neg":node("CLIPTextEncode",clip=["clip",0],text=settings.negative),
     }
+    if source is not None:
+        graph.update(image=node("LoadImage",image=source),
+                     first=node("ImageFromBatch",image=["image",0],batch_index=0,length=1))
     if wan:
         vae = ["vae",0]
+        start = {"start_image":["first",0]} if source is not None else {}
         graph.update(
             model=node("UNETLoader",unet_name=files["diffusion_models"],weight_dtype="default"),
             vae=node("VAELoader",vae_name=files["vae"]),
-            latent=node("Wan22ImageToVideoLatent",vae=vae,start_image=["first",0],
-                        width=width,height=height,length=frames,batch_size=1),
+            latent=node("Wan22ImageToVideoLatent",vae=vae,**start,**geometry),
             shift=node("ModelSamplingSD3",model=["model",0],shift=8),
             sample=node("KSampler",model=["shift",0],positive=["pos",0],negative=["neg",0],
                         latent_image=["latent",0],sampler_name=SAMPLERS[settings.model],scheduler="simple",
@@ -96,17 +120,22 @@ def build(settings, files, source, prefix):
         )
     else:
         vae = ["model",2]
+        if source is None:
+            graph["latent"] = node("EmptyLTXVLatentVideo",**geometry)
+            positive, negative, latent = ["pos",0], ["neg",0], ["latent",0]
+        else:
+            graph["latent"] = node("LTXVImgToVideo",positive=["pos",0],negative=["neg",0],vae=vae,image=["first",0],
+                                   strength=settings.strength if settings.strength is not None else 0.15,
+                                   **geometry)
+            positive, negative, latent = ["latent",0], ["latent",1], ["latent",2]
         graph.update(
             model=node("CheckpointLoaderSimple",ckpt_name=files["checkpoints"]),
-            latent=node("LTXVImgToVideo",positive=["pos",0],negative=["neg",0],vae=vae,image=["first",0],
-                        width=width,height=height,length=frames,batch_size=1,
-                        strength=settings.strength if settings.strength is not None else 0.15),
-            condition=node("LTXVConditioning",positive=["latent",0],negative=["latent",1],frame_rate=fps),
+            condition=node("LTXVConditioning",positive=positive,negative=negative,frame_rate=fps),
             schedule=node("LTXVScheduler",steps=steps,max_shift=2.05,base_shift=0.95,
-                          stretch=True,terminal=0.1,latent=["latent",2]),
+                          stretch=True,terminal=0.1,latent=latent),
             sampler=node("KSamplerSelect",sampler_name=SAMPLERS[settings.model]),
             sample=node("SamplerCustom",model=["model",0],positive=["condition",0],negative=["condition",1],
-                        latent_image=["latent",2],sampler=["sampler",0],sigmas=["schedule",0],
+                        latent_image=latent,sampler=["sampler",0],sigmas=["schedule",0],
                         add_noise=True,noise_seed=settings.seed,cfg=cfg),
         )
     graph["decode"] = node("VAEDecode",samples=["sample",0],vae=vae)
@@ -158,22 +187,30 @@ def inspect_video(path, settings):
 
 
 def generate(settings, client, root, folder, item, progress):
+    task = "text_to_video" if item is None else "image_to_video"
+    label = "Text-to-Video" if item is None else "Image-to-Video"
     if not settings.model or not settings.prompt:
-        raise ValueError("Image-to-Video wymaga promptu ruchu i wybranego modelu")
+        raise ValueError(f"{label} wymaga promptu i wybranego modelu")
     model = model_manager.VIDEO_MODELS[settings.model]
+    if task not in model.video_tasks:
+        raise ValueError(f"Wybrany model nie obsługuje {label}")
     ffmpeg = resolve_tool("ffmpeg")
     if not ffmpeg or not resolve_tool("ffprobe"):
-        raise ValueError("Image-to-Video wymaga lokalnych FFmpeg i FFprobe")
-    image = reel.local_asset(root,item)
-    with image.open("rb") as file:
-        image_bytes = file.read(comfyui.PNG_LIMIT+1)
-    if not 0 < len(image_bytes) <= comfyui.PNG_LIMIT:
-        raise ValueError("Obraz dla ComfyUI musi mieć do 32 MiB")
+        raise ValueError(f"{label} wymaga lokalnych FFmpeg i FFprobe")
+    image = reel.local_asset(root,item) if item is not None else None
+    image_key = None
+    image_bytes = None
+    if image is not None:
+        with image.open("rb") as file:
+            image_bytes = file.read(comfyui.PNG_LIMIT+1)
+        if not 0 < len(image_bytes) <= comfyui.PNG_LIMIT:
+            raise ValueError("Obraz dla ComfyUI musi mieć do 32 MiB")
+        image_key = hashlib.sha256(image_bytes).hexdigest()
     files = dict(((model.folder,model.filename),*model.dependencies))
-    template = build(settings,files,"input","output")
-    identity = [client.origin, "mp4-h264-v1", template, hashlib.sha256(image_bytes).hexdigest()]
+    template = build(settings,files,"input" if image is not None else None,"output")
+    identity = [client.origin, "mp4-h264-v1", template, image_key]
     key = hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
-    cache = root/"cache"/"comfyui-i2v"
+    cache = root/"cache"/("comfyui-i2v" if image is not None else "comfyui-t2v")
     cache.mkdir(parents=True,exist_ok=True)
     target, output = cache/(key+".mp4"), folder/"video.mp4"
     lock = comfyui.CACHE_LOCKS[int(key[:2],16)%len(comfyui.CACHE_LOCKS)]
@@ -190,8 +227,10 @@ def generate(settings, client, root, folder, item, progress):
             progress("checking",None)
             files = check_server(client,model,settings,files,template)
             check_cancelled()
-            progress("upload",None)
-            filename = client.upload_image(image_bytes,image.suffix[1:])
+            filename = None
+            if image is not None:
+                progress("upload",None)
+                filename = client.upload_image(image_bytes,image.suffix[1:])
             job_id = uuid.uuid4()
             prefix = "studio_video_"+job_id.hex
             graph = build(settings,files,filename,prefix)

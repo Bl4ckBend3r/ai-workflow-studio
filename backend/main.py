@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"reel","media","storyboard","scene_generator","file","image","text_to_image","image_to_video","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"reel","media","storyboard","scene_generator","file","image","text_to_image","image_to_video","text_to_video","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -120,6 +120,8 @@ def validate(w: Workflow) -> list[str]:
             scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
         if data["kind"]=="image_to_video":
             image_video.Settings.model_validate(data.get("imageVideo", {}))
+        if data["kind"]=="text_to_video":
+            image_video.TextSettings.model_validate(data.get("textVideo", {}))
         if data["kind"]=="transcribe" and data.get("device","cpu") not in ("auto","cpu","gpu"):
             raise ValueError("Urządzenie Whisper: Auto, CPU lub GPU")
         if data["kind"]=="media" and data.get("asset"):
@@ -161,6 +163,11 @@ def validate(w: Workflow) -> list[str]:
             raise ValueError("Podłącz jeden storyboard JSON do Generatora scen")
         if n["data"]["kind"]=="image_to_video" and inputs != ["image"]:
             raise ValueError("Podłącz jeden obraz do Image-to-Video")
+        if n["data"]["kind"]=="text_to_video":
+            if len(inputs)>1:
+                raise ValueError("Podłącz jeden tekst lub storyboard JSON do Text-to-Video")
+            if n["data"].get("textVideo",{}).get("sceneId") and inputs!=["json"]:
+                raise ValueError("Podłącz storyboard JSON, aby wybrać scenę w Text-to-Video")
         if n["data"]["kind"]=="transcribe" and len(inputs)!=1:
             raise ValueError("Transkrypcja wymaga jednego źródła")
         if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or len(inputs)>8
@@ -536,6 +543,20 @@ def write_storyboard(folder, scenes, timeline):
         (folder/name).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
 
 
+def video_text_settings(run, nid, data, received):
+    settings = image_video.TextSettings.model_validate(data.get("textVideo",{}))
+    boards = [item for port, item in received if port=="json"]
+    if boards:
+        if len(boards)!=1 or boards[0]["type"]!="json":
+            raise ValueError("Text-to-Video wymaga jednego storyboardu JSON")
+        return settings.for_scene(scene_generator.load(DATA,boards[0]))
+    if settings.sceneId:
+        raise ValueError("Brak storyboardu JSON z wybraną sceną")
+    if settings.prompt:
+        return settings
+    return settings.model_copy(update={"prompt":input_text(run,nid).strip()[:4000]})
+
+
 def generate_scenes(run, nid, data, received):
     folder = DATA/"runs"/run["id"]/nid
     folder.mkdir(parents=True,exist_ok=True)
@@ -592,7 +613,7 @@ def advance(run_id: str):
                 run["steps"][nid] = {"state":"running"}
                 run["status"] = "running"
                 checkpoint(run)
-            previous = "" if kind=="scene_generator" else input_text(run, nid)
+            previous = "" if kind in {"scene_generator","text_to_video"} else input_text(run, nid)
             received = collect(run, nid) if run["mode"]=="execute" and not run.get("sceneSource") else []
             extra, forwarded = [], []
             parents = [run["steps"][e["source"]] for e in workflow["edges"]
@@ -647,7 +668,7 @@ def advance(run_id: str):
                 result=montage(run,nid,clips,previous)
             elif kind == "edit":
                 result = dict(text="\n".join([x for x in [previous,data.get("text")] if x]))
-            elif kind in {"text_to_image","image_to_video"}:
+            elif kind in {"text_to_image","image_to_video","text_to_video"}:
                 folder = DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
 
@@ -660,14 +681,21 @@ def advance(run_id: str):
                             checkpoint(run)
 
                 cli = comfyui.Client()
-                if kind=="image_to_video":
-                    images = [item for _, item in received if item["type"]=="image"]
-                    if len(images)!=1:
-                        raise ValueError("Port Image-to-Video musi dostarczyć dokładnie jeden artefakt obrazu")
-                    video = image_video.Settings.model_validate(data.get("imageVideo",{}))
-                    info = image_video.generate(video,cli,DATA,folder,images[0],progress)
+                if kind!="text_to_image":
+                    source, scene_metadata = None, {}
+                    if kind=="image_to_video":
+                        images = [item for _, item in received if item["type"]=="image"]
+                        if len(images)!=1:
+                            raise ValueError("Port Image-to-Video musi dostarczyć dokładnie jeden artefakt obrazu")
+                        source = images[0]
+                        video = image_video.Settings.model_validate(data.get("imageVideo",{}))
+                    else:
+                        video = video_text_settings(run,nid,data,received)
+                        if video.sceneId:
+                            scene_metadata["sceneId"] = video.sceneId
+                    info = image_video.generate(video,cli,DATA,folder,source,progress)
                     result = dict(text=video.prompt,filename="video.mp4",note="ComfyUI · lokalny klip",
-                                  metadata=dict(info,model=video.model,seed=video.seed))
+                                  metadata=dict(info,model=video.model,seed=video.seed,**scene_metadata))
                 else:
                     settings = comfyui.Settings.model_validate(data.get("comfy", {}))
                     if not settings.prompt:
@@ -965,7 +993,9 @@ def safe_config(w):
                       **({"sceneGenerator":scene_generator.Settings.model_validate(n["data"].get("sceneGenerator",{})).model_dump()}
                          if n["data"]["kind"]=="scene_generator" else {}),
                       **({"imageVideo":image_video.Settings.model_validate(n["data"].get("imageVideo",{})).model_dump()}
-                         if n["data"]["kind"]=="image_to_video" else {})}}
+                         if n["data"]["kind"]=="image_to_video" else {}),
+                      **({"textVideo":image_video.TextSettings.model_validate(n["data"].get("textVideo",{})).model_dump()}
+                         if n["data"]["kind"]=="text_to_video" else {})}}
              for n in w["nodes"]]
     return {"name":w["name"],"nodes":nodes,"edges":[
         {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}

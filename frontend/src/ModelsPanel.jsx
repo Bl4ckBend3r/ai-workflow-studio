@@ -47,7 +47,7 @@ export default function ModelsPanel({api}) {
         'Wolny VRAM serwera · '+(info.freeVramBytes/2**30).toFixed(1)+' GiB'}
         {' · '}Szacunki zależą od rozdzielczości i konfiguracji. Zgodność opiera się na nazwach plików i profilu workflow.</p>
       {Object.entries(tasks).map(([task,label])=>{
-        const models=info.registry.filter(model=>model.task===task)
+        const models=info.registry.filter(model=>model.task===task || model.videoTasks?.includes(task))
         return <details key={task} open={task==='text_to_image'}>
           <summary>{label} · {models.length}</summary>
           <ul className="model-list">{models.map(model=><ModelRow key={model.filename} model={model}/>)}</ul>

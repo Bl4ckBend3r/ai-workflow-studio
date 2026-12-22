@@ -25,6 +25,7 @@ class Model:
     profile: dict | None = None
     dependencies: tuple[tuple[str,str], ...] = ()
     video_template: str | None = None
+    video_tasks: tuple[str,...] = ()
 
 
 # VRAM figures are planning estimates for the listed profile, not hard minimums.
@@ -47,12 +48,14 @@ REGISTRY = (
           dependencies=(*WAN_COMMON, ("clip_vision","clip_vision_h.safetensors"))),
     Model("Wan 2.2 TI2V 5B FP16", "image_to_video", "diffusion_models", "wan2.2_ti2v_5B_fp16.safetensors",
           "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B", "Apache-2.0",
-          10, "Studio · Image-to-Video", "https://docs.comfy.org/tutorials/video/wan/wan2_2",
-          dependencies=(("vae","wan2.2_vae.safetensors"),WAN_COMMON[1]), video_template="wan22-5b"),
+          10, "Studio · Image-to-Video i Text-to-Video", "https://docs.comfy.org/tutorials/video/wan/wan2_2",
+          dependencies=(("vae","wan2.2_vae.safetensors"),WAN_COMMON[1]), video_template="wan22-5b",
+          video_tasks=("image_to_video","text_to_video")),
     Model("LTX-Video 2B 0.9.5", "image_to_video", "checkpoints", "ltx-video-2b-v0.9.5.safetensors",
           "https://huggingface.co/Lightricks/LTX-Video", "Open RAIL-M",
-          8, "Studio · Image-to-Video", "https://docs.comfy.org/tutorials/video/ltxv",
-          dependencies=(("text_encoders","t5xxl_fp16.safetensors"),), video_template="ltxv-2b"),
+          8, "Studio · Image-to-Video i Text-to-Video", "https://docs.comfy.org/tutorials/video/ltxv",
+          dependencies=(("text_encoders","t5xxl_fp16.safetensors"),), video_template="ltxv-2b",
+          video_tasks=("image_to_video","text_to_video")),
 )
 VIDEO_MODELS = {model.video_template:model for model in REGISTRY if model.video_template}
 
@@ -116,7 +119,7 @@ def describe(model, inventory, status, free):
                 source=model.source, license=model.license, estimateGiB=model.vram_gib, workflow=model.workflow,
                 workflowUrl=model.workflow_url, profile=model.profile, presence=installed,
                 compatibility=compatibility, dependencies=dependencies, fitsMemory=fits, recommendation=recommendation,
-                videoTemplate=model.video_template)
+                videoTemplate=model.video_template, videoTasks=model.video_tasks)
 
 
 def checkpoint_options(status):

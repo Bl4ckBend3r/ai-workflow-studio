@@ -90,6 +90,12 @@ Połącz jeden artefakt **Obraz** z importu lub generatora, wybierz model i wpis
 
 Na GPU z 16 GB zacznij od presetu **Oszczędny VRAM** (512 × 320, 16 FPS, około 2 s). Szacunki VRAM nie są pomiarami na RTX 4060 Ti. Można zmienić rozdzielczość, czas, FPS, kroki, CFG, ziarno i siłę obrazu w LTX. Czas wyniku zależy od liczby klatek obsługiwanej przez wybrany model. Obraz i WebM pozostają w lokalnych katalogach ComfyUI. Studio koduje MP4 bez audio, weryfikuje je przez FFprobe i udostępnia podgląd, pobieranie oraz typowany port **Wideo**. W Produkcji rolki wybierz blok jako źródło warstwy wideo. Cache korzysta z bajtów obrazu, grafu i endpointu. Po podmianie wag pod tą samą nazwą wyczyść cache Image-to-Video.
 
+### Text-to-Video
+
+Wybierz Wan 2.2 TI2V 5B lub LTX-Video 2B 0.9.5 i wpisz prompt. Możesz też podłączyć port **Tekst** lub **JSON** ze storyboardu. Jeśli storyboard ma kilka scen, podaj ID sceny. Blok korzysta z jej promptu wizualnego lub opisu i czasu. Własny prompt i czas mają pierwszeństwo. Zakres czasu klipu to 1–5 s przed dopasowaniem do liczby klatek modelu. Blok korzysta z danych storyboardu bez wywoływania agenta. [Szablon Wan](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_wan2_2_5B_ti2v.json) · [Szablon LTX](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/ltxv_text_to_video.json)
+
+Preset **Oszczędny VRAM**, sprawdzanie lokalnych modeli, wspólna kolejka i podgląd działają tak samo jak w Image-to-Video. Port **Wideo** przekazuje MP4 do warstwy w **Produkcji rolki**. Po podmianie wag pod tą samą nazwą wyczyść cache Text-to-Video.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

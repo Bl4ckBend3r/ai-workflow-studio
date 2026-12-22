@@ -17,3 +17,5 @@ Menedżer modeli. Panel Narzędzia i modele pokazuje pliki ComfyUI, katalog mode
 Generator scen. Lokalny ComfyUI uzupełnia brakujące obrazy i zachowuje przypisane media. Blok zapisuje storyboard i oś czasu dla Reel, pokazuje postęp scen i generuje wybrane warianty w osobnym wykonaniu. Testy korzystają z zamockowanego API. Lokalny serwer ComfyUI był niedostępny.
 
 Image-to-Video. Szablony Wan 2.2 5B i LTX-Video 2B, konfigurowalny preset VRAM, wspólna kolejka ComfyUI oraz cache. MP4 zweryfikowane przez FFprobe trafia do wyników i portu Reel. Przetestowano z zamockowanym API i lokalnym FFmpeg. Rzeczywista inferencja niezweryfikowana z powodu niedostępnego ComfyUI.
+
+Text-to-Video. Wan 2.2 5B i LTX-Video 2B przyjmują prompt bezpośrednio, z portu Tekst albo ze sceny storyboardu. Blok współdzieli kolejkę, kontrolę VRAM i publikację MP4 z Image-to-Video. Testy obejmują zamockowane ComfyUI i rzeczywiste FFmpeg. Lokalna inferencja pozostaje niezweryfikowana.
