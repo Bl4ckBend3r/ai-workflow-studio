@@ -12,6 +12,8 @@ Akceleracja GPU. **Narzędzia i modele** sprawdzają CUDA, wolny VRAM, FP16 i rz
 
 ComfyUI. Przywrócono Text-to-Image w palecie i edytorze. CFG i sampler są dostępne w formularzu, a lista samplerów pochodzi z lokalnego serwera. Podgląd i pobieranie korzystają z artefaktów PNG. Testy z atrapą API obejmują cache, anulowanie i przekazanie obrazu do sceny Reel.
 
+Walidacja na żywo Text-to-Image. ComfyUI 0.49.0, SDXL Base 1.0, RTX 4060 Ti 16 GB. PNG 1024 × 1024, 25 kroków, Euler, CFG 7. ComfyUI wykonało zadanie w 18,855 s, Studio zarejestrowało wynik po 19,64 s. Z 74 odczytów `nvidia-smi` szczyt zajętości VRAM całej karty wyniósł 10 972 MiB przy bazie 1 737 MiB. Podgląd w GUI działał, SHA-256 pobranego PNG zgadzał się z artefaktem, a identyczne żądanie użyło cache w około 0,34 s. HyperFrames wyrenderował obraz w pionowym Reel. FFprobe potwierdził MP4 H.264 360 × 640, 24 FPS i 1,5 s. Zgodność obrazu sprawdzono na wyodrębnionej klatce.
+
 Menedżer modeli. Panel Narzędzia i modele pokazuje pliki ComfyUI, katalog modeli, wolny VRAM oraz szacunki potrzebnej pamięci. Selektor Text-to-Image wyróżnia polecane checkpointy. Workflow Wan 2.1 pozostają w ComfyUI.
 
 Generator scen. Lokalny ComfyUI uzupełnia brakujące obrazy i zachowuje przypisane media. Blok zapisuje storyboard i oś czasu dla Reel, pokazuje postęp scen i generuje wybrane warianty w osobnym wykonaniu. Testy korzystają z zamockowanego API. Lokalny serwer ComfyUI był niedostępny.
