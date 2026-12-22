@@ -9,3 +9,5 @@ Walidacja na Windows obejmowała 49 testów, kompilację Vite, render HyperFrame
 Whisper z rzeczywistym modelem nadal jest niezweryfikowany. Napisy trafiają do obrazu i osobnego SRT. Dźwięk źródłowy klipu należy dodać jako osobną warstwę. Graf Graphify code-only i pliki testowe są lokalne.
 
 Akceleracja GPU. **Narzędzia i modele** sprawdzają CUDA, wolny VRAM, FP16 i rzeczywiste kodowanie NVENC. Whisper obsługuje Auto, CPU i GPU. Zapisane bloki bez wyboru używają CPU, a Auto może ponowić na CPU. Reel opcjonalnie koduje końcowy MP4 przez NVENC z rezerwą libx264. Test sprzętowy NVENC na RTX 4060 Ti przeszedł.
+
+ComfyUI. Lokalny adapter loopback obsługuje wykrywanie, checkpointy, VRAM, kolejkę, anulowanie, cache i artefakty PNG z bloku Text-to-Image. Weryfikacja obejmuje atrapę API. Na starszym serwerze anulowanie usuwa oczekujące zadanie i nie przerywa aktywnej generacji.

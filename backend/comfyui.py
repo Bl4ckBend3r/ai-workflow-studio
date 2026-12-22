@@ -1,0 +1,296 @@
+"""Local ComfyUI transport and a fixed, validated Text-to-Image graph."""
+import hashlib
+import http.client
+import json
+import os
+import re
+import struct
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from backend.processes import Cancelled, cancel_event, check_cancelled
+
+DEFAULT = "http://127.0.0.1:8188"
+PNG_LIMIT = 32 * 1024**2
+CACHE_LOCKS = [threading.Lock() for _ in range(32)]
+OUTPUT = "7"
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    prompt: str = Field(default="", max_length=4000)
+    negative: str = Field(default="", max_length=4000)
+    model: str = Field(default="", max_length=240)
+    seed: int = Field(default=0, ge=0, le=2**53-1, strict=True)
+    width: int = Field(default=512, ge=256, le=2048, multiple_of=8, strict=True)
+    height: int = Field(default=512, ge=256, le=2048, multiple_of=8, strict=True)
+    steps: int = Field(default=20, ge=1, le=60, strict=True)
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, name):
+        parts = name.replace("\\", "/").split("/")
+        if name and (any(p in ("", ".", "..") for p in parts) or re.search(r"[:\x00-\x1f\x7f]", name)):
+            raise ValueError("Wybierz nazwę lokalnego checkpointu")
+        return name
+
+
+class ComfyError(RuntimeError):
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def endpoint(value):
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError as exc:
+        raise ValueError("Niepoprawny adres ComfyUI") from exc
+    if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost", "::1")
+            or url.username is not None or url.password is not None or not port
+            or url.path not in ("", "/") or url.query or url.fragment):
+        raise ValueError("ComfyUI wymaga adresu HTTP na localhost i jawnego portu")
+    # Numeric loopback avoids DNS, system proxies and redirects.
+    host = "::1" if url.hostname == "::1" else "127.0.0.1"
+    return host, port
+
+
+def workflow(settings, prefix):
+    def node(kind, **inputs):
+        return dict(class_type=kind, inputs=inputs)
+
+    return {
+        "1": node("CheckpointLoaderSimple", ckpt_name=settings.model),
+        "2": node("CLIPTextEncode", clip=["1",1], text=settings.prompt),
+        "3": node("CLIPTextEncode", clip=["1",1], text=settings.negative),
+        "4": node("EmptyLatentImage", width=settings.width, height=settings.height, batch_size=1),
+        "5": node("KSampler", model=["1",0], positive=["2",0], negative=["3",0], latent_image=["4",0],
+                  sampler_name="euler", scheduler="normal", cfg=7.0, denoise=1.0,
+                  seed=settings.seed, steps=settings.steps),
+        "6": node("VAEDecode", samples=["5",0], vae=["1",2]),
+        OUTPUT: node("SaveImage", images=["6",0], filename_prefix=prefix),
+    }
+
+
+class Client:
+    def __init__(self, origin=None):
+        self.host, self.port = endpoint(origin if origin is not None else os.getenv("STUDIO_COMFYUI_URL", DEFAULT))
+        display_host = f"[{self.host}]" if ":" in self.host else self.host
+        self.origin = f"http://{display_host}:{self.port}"
+
+    def request(self, method, path, body=None, limit=2*1024**2):
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=7)
+        try:
+            headers = {"Content-Type":"application/json"} if body is not None else {}
+            conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+            reply = conn.getresponse()
+            if not 200 <= reply.status < 300:
+                message = ("ComfyUI odrzuciło graf. Sprawdź zgodność checkpointu i parametry."
+                           if path == "/prompt" and reply.status == 400
+                           else f"ComfyUI zwróciło HTTP {reply.status} dla {path.split('?',1)[0]}")
+                raise ComfyError(message, reply.status)
+            data = reply.read(limit+1)
+            if len(data)>limit:
+                raise ComfyError("Odpowiedź ComfyUI przekracza limit rozmiaru")
+            return data
+        except (OSError, http.client.HTTPException) as exc:
+            raise ComfyError("Brak odpowiedzi lokalnego ComfyUI. Sprawdź serwer i port.") from exc
+        finally:
+            conn.close()
+
+    def json(self, method, path, body=None):
+        raw = self.request(method, path, body)
+        try:
+            data = json.loads(raw) if raw else {}
+            if not isinstance(data, dict):
+                raise ValueError
+            return data
+        except ValueError as exc:
+            raise ComfyError("Niepoprawna odpowiedź JSON z ComfyUI") from exc
+
+    def models(self):
+        info = self.json("GET", "/object_info/CheckpointLoaderSimple")
+        try:
+            field = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"]
+            # Older releases expose a literal choice list, newer schemas can use COMBO.
+            choices = field[0] if isinstance(field[0], list) else field[1]["options"]
+            if not isinstance(choices, list):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise ComfyError("ComfyUI nie udostępnia listy checkpointów") from exc
+        return sorted({name for name in choices if isinstance(name,str) and 0 < len(name) <= 240})
+
+    def status(self):
+        stats = self.json("GET","/system_stats")
+        if not isinstance(stats.get("system"), dict) or not isinstance(stats.get("devices"),list):
+            raise ComfyError("Serwer nie zwrócił diagnostyki ComfyUI")
+        devices = [
+            dict(name=str(device.get("name",""))[:120], type=str(device.get("type",""))[:25],
+                 freeBytes=memory(device.get("vram_free")), totalBytes=memory(device.get("vram_total")))
+            for device in stats["devices"][:8] if isinstance(device,dict)
+        ]
+        report = dict(connected=True, endpoint=self.origin, devices=devices, models=[])
+        try:
+            report["models"] = self.models()
+        except ComfyError as exc:
+            report["error"] = str(exc)
+        return report
+
+    def submit(self, settings, job_id, prefix):
+        reply = self.json("POST","/prompt",dict(prompt=workflow(settings,prefix),prompt_id=job_id))
+        raw = reply.get("prompt_id")
+        if not isinstance(raw, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", raw):
+            raise ComfyError("ComfyUI nie zwróciło identyfikatora zadania")
+        return raw
+
+    def cancel(self, job):
+        try:
+            result = self.json("POST",f"/api/jobs/{job}/cancel",{})
+            return "accepted" if result.get("cancelled") is True else "unconfirmed"
+        except ComfyError as exc:
+            if exc.status not in (404,405):
+                return "unconfirmed"
+        # Older servers can safely remove our pending job only. Never interrupt the global queue.
+        try:
+            self.request("POST","/queue",{"delete":[job]})
+        except ComfyError:
+            return "unconfirmed"
+        return "legacy"
+
+    def wait(self, job, progress, timeout=600):
+        deadline = time.monotonic()+timeout
+        last = None
+        while time.monotonic()<deadline:
+            check_cancelled()
+            record = self.json("GET",f"/history/{job}").get(job)
+            if isinstance(record,dict):
+                status = record.get("status") or {}
+                if not isinstance(status,dict):
+                    raise ComfyError("Niepoprawny stan zadania ComfyUI")
+                if status.get("status_str") == "error":
+                    messages = status.get("messages") or []
+                    if any(isinstance(item,list) and item and item[0]=="execution_interrupted" for item in messages):
+                        raise ComfyError("Zadanie zostało przerwane w ComfyUI")
+                    code = next((message[1].get("exception_type") for message in messages
+                                 if isinstance(message,list) and len(message)==2 and message[0]=="execution_error"
+                                 and isinstance(message[1],dict)), None)
+                    detail = f" ({code})" if isinstance(code,str) and re.fullmatch(r"[\w.]{1,80}",code) else ""
+                    raise ComfyError(f"Generowanie w ComfyUI zakończyło się błędem{detail}")
+                if status.get("completed") is True or record.get("outputs"):
+                    return record
+            queue = self.json("GET","/queue")
+            running = job in queue_ids(queue.get("queue_running",[]))
+            pending = queue_ids(queue.get("queue_pending",[]))
+            phase = ("running",None) if running else ("queued",pending.index(job)+1 if job in pending else None)
+            if phase!=last:
+                progress(*phase)
+                last = phase
+            event = cancel_event.get()
+            if event is None:
+                time.sleep(0.7)
+            else:
+                event.wait(0.7)
+        check_cancelled()
+        raise ComfyError("Przekroczono limit oczekiwania na ComfyUI")
+
+    def image(self, record, prefix):
+        try:
+            images = record["outputs"][OUTPUT]["images"]
+            if not isinstance(images,list) or len(images)!=1 or not isinstance(images[0],dict):
+                raise ValueError
+            image = images[0]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ComfyError("ComfyUI nie zwróciło oczekiwanego obrazu") from exc
+        filename = image.get("filename")
+        if (not isinstance(filename,str) or not re.fullmatch(re.escape(prefix)+r"_[0-9]+_?\.png",filename)
+                or image.get("subfolder") not in ("",None) or image.get("type")!="output"):
+            raise ComfyError("ComfyUI nie zwróciło oczekiwanego obrazu")
+        query = urlencode(dict(filename=filename,type="output",subfolder=""))
+        return self.request("GET","/view?"+query,limit=PNG_LIMIT)
+
+
+def memory(value):
+    return value if type(value) is int and 0 <= value <= 2**53-1 else None
+
+
+def queue_ids(queue):
+    if not isinstance(queue,list):
+        return []
+    entries = [item for item in queue if isinstance(item,list) and len(item)>1
+               and type(item[0]) in (int,float) and isinstance(item[1],str)]
+    return [job[1] for job in sorted(entries,key=lambda job:job[0])]
+
+
+def check_png(data, settings):
+    if (len(data)<45 or not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            or struct.unpack(">II",data[16:24])!=(settings.width,settings.height)
+            or not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
+        raise ComfyError("ComfyUI nie zwróciło poprawnego PNG o żądanej rozdzielczości")
+
+
+def write_png(path: Path, data: bytes):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(data)
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def generate(settings, client, folder, cache, progress):
+    if not settings.prompt or not settings.model:
+        raise ValueError("Text-to-Image wymaga promptu i wybranego modelu")
+    key = hashlib.sha256(json.dumps([client.origin,workflow(settings,"studio")],sort_keys=True).encode()).hexdigest()
+    filename = folder/"image.png"
+    cache.mkdir(parents=True,exist_ok=True)
+    target = cache/(key+".png")
+    lock = CACHE_LOCKS[int(key[:2],16)%len(CACHE_LOCKS)]
+    while not lock.acquire(timeout=0.25):
+        check_cancelled()
+        progress("cache_wait",None)
+    try:
+        check_cancelled()
+        if target.is_file() and target.resolve()==target and target.stat().st_size<=PNG_LIMIT:
+            data = target.read_bytes()
+            try:
+                check_png(data,settings)
+            except ComfyError:
+                pass
+            else:
+                write_png(filename,data)
+                return True
+        if settings.model not in client.models():
+            raise ValueError("Wybrany checkpoint nie jest dostępny w lokalnym ComfyUI")
+        check_cancelled()
+        request_id = str(uuid.uuid4())
+        prefix = "studio_"+uuid.UUID(request_id).hex
+        job = request_id
+        try:
+            job = client.submit(settings,request_id,prefix)
+            progress("queued",None)
+            result = client.wait(job,progress)
+            progress("download",None)
+            data = client.image(result,prefix)
+            check_png(data,settings)
+            check_cancelled()
+            write_png(target,data)
+            write_png(filename,data)
+            return False
+        except Cancelled:
+            progress("cancel_"+client.cancel(job),None)
+            raise
+        except ComfyError:
+            client.cancel(job)
+            raise
+    finally:
+        lock.release()

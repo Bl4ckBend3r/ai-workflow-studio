@@ -16,6 +16,7 @@
     "agent": {"in": ["text"], "out": ["text"]},
     "storyboard": {"in": ["text", "json"], "out": ["json", "timeline", "text"]},
     "image": {"in": ["text"], "out": ["image", "text"]},
+    "text_to_image": {"in": ["text"], "out": ["image", "text"]},
     "audio": {"in": ["text"], "out": ["audio", "text"]},
     "video": {"in": ["text"], "out": ["video", "text"]},
     "reel": {"in": ["timeline", "json", "image", "video", "audio", "subtitles"], "out": ["video", "timeline"]},

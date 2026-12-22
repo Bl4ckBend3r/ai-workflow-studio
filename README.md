@@ -68,12 +68,20 @@ Storyboard tworzy listę scen z osobnym czasem każdej sceny (0,5–60 s, do 60 
 
 Import mediów kopiuje plik do `studio-data/media` po sprawdzeniu rozszerzenia, rozmiaru, sygnatury i zawartości przez FFprobe. Obsługuje PNG, JPG, WEBP do 30 MB, WAV, MP3, M4A, OGG, FLAC do 200 MB oraz MP4, MOV, WEBM do 1 GB. Import wymaga FFprobe.
 
+## Lokalny ComfyUI
+
+Uruchom własny ComfyUI i przejdź do **Narzędzia i modele**. Studio sprawdza połączenie, lokalne checkpointy i urządzenie serwera. Domyślny adres to `http://127.0.0.1:8188`. Ustaw `STUDIO_COMFYUI_URL` przed startem backendu, jeśli serwer nasłuchuje na innym porcie loopback.
+
+Dodaj blok **Text-to-Image**, wybierz model i ustaw prompt, negatywny prompt, ziarno, rozdzielczość i kroki. Wynik PNG można pobrać lub przekazać portem obrazu do kolejnego bloku. Studio wysyła stały graf z wbudowanych węzłów i korzysta wyłącznie z dostępnych checkpointów. Dziennik pokazuje stan kolejki i wykonania. Nowsze serwery przyjmują anulowanie konkretnego zadania, a starsze pozwalają usunąć własne zadanie oczekujące. [Dokumentacja API ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes)
+
+Identyczne żądania korzystają z lokalnego cache. Po zastąpieniu pliku checkpointu użyj nowej nazwy modelu, aby odróżnić wyniki.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.
 
 - Blok pliku wczytuje TXT UTF-8 do grafu. Montaż łączy teksty lub 2–8 bezpośrednio podłączonych klipów w kolejności połączeń do MP4 1280 × 720, 30 fps. Eksport tworzy TXT albo dokument HTML z podglądem. Warunek sprawdza zawartość tekstu, pomija zależne bloki przy braku dopasowania. PNG to plansza tekstowa, WAV to melodia syntetyczna. Brak importu PDF, generowania AI scen, natywnego 3D.
-- Whisper wymaga CLI, lokalnego base.pt w ~/.cache/whisper i bezpośrednio podłączonego audio lub filmu z dźwiękiem. Nie potwierdzono transkrypcji ani działania z zalogowanym Claude Code lub Codex. Gemini, Comfy CLI, Remotion, Blender i mcp-video mają tylko wykrywanie, bez produkcyjnego wykonania.
+- Whisper wymaga CLI, lokalnego base.pt w ~/.cache/whisper i bezpośrednio podłączonego audio lub filmu z dźwiękiem. Nie potwierdzono transkrypcji ani działania z zalogowanym Claude Code lub Codex. Gemini, Remotion, Blender i mcp-video mają tylko wykrywanie, bez produkcyjnego wykonania.
 - Diagnostyka odczytuje pamięć i GPU z Windows, nazwy z wybranych lokalnych katalogów skilli, wtyczek, modeli Whisper oraz globalnych konfiguracji MCP Claude i Codex. Nie sprawdza aktywacji ani autoryzacji. Kontrola wersji uruchamia lokalne CLI po zgodzie. Pobieranie obejmuje wyłącznie archiwum npm HyperFrames 0.10.51, sprawdza rozmiar, SHA-512 i deklarację licencji. Brak automatycznej instalacji zależności, aktualizacji i rollbacku. Testowano weryfikację z lokalnej kopii, bez pobierania.
 - Jeden proces serwera. Historia jest ładowana do pamięci, bez paginacji i retencji. Dziennik dotyczy zmian statusów etapów, bez strumienia stdout. Przed ponowieniem sprawdź miejsce na dysku.
 
@@ -83,7 +91,7 @@ Import mediów kopiuje plik do `studio-data/media` po sprawdzeniu rozszerzenia, 
 | --- | --- |
 | Rezultaty i edytor | Import dokumentów PDF. Przenoszenie projektu z ponownym powiązaniem załączników. |
 | Produkcja filmowa | Sceny AI i modelowane 3D. Przełączalna ścieżka napisów wewnątrz MP4. Cache narracji systemowej. |
-| Agenci i integracje | Próby z rzeczywistym kontem Claude Code i Codex oraz z lokalnym modelem Whisper. Adaptery wykonawcze Gemini, ComfyUI, Remotion, Blender i MCP Video. |
+| Agenci i integracje | Próby z rzeczywistym kontem Claude Code i Codex oraz z lokalnymi modelami Whisper i ComfyUI. Adaptery wykonawcze Gemini, Remotion, Blender i MCP Video. |
 | Zależności | Instalacja pełnego łańcucha po zatwierdzeniu, sprawdzanie zgodności wersji pozostałych narzędzi i raportowanie wyniku instalacji. |
 | Wykonanie | Dziennik komunikatów narzędzi i postęp w obrębie pojedynczego renderu. |
 

@@ -54,7 +54,7 @@ class PortTests(unittest.TestCase):
 
     def test_untyped_edges_keep_old_rules(self):
         """Every pair accepted before typed ports still validates, except fixed-arity blocks tested elsewhere."""
-        old = sorted(main.KINDS - {"media", "storyboard", "transcribe", "reel"})
+        old = sorted(main.KINDS - {"media", "storyboard", "transcribe", "reel", "text_to_image"})
         for source in old:
             for target in old:
                 if (source, target) == ("video", "edit"):

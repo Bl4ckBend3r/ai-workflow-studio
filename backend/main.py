@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, film, media, ports, reel, storyboard
+from backend import acceleration, artifacts, catalog, comfyui, film, media, ports, reel, storyboard
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"reel","media","storyboard","file","image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"reel","media","storyboard","file","image","text_to_image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -111,6 +111,8 @@ def validate(w: Workflow) -> list[str]:
             storyboard.scenes_of(data["board"])
         if data["kind"]=="reel":
             reel.Settings.model_validate(data.get("reel", {}))
+        if data["kind"]=="text_to_image":
+            comfyui.Settings.model_validate(data.get("comfy", {}))
         if data["kind"]=="transcribe" and data.get("device","cpu") not in ("auto","cpu","gpu"):
             raise ValueError("Urządzenie Whisper: Auto, CPU lub GPU")
         if data["kind"]=="media" and data.get("asset"):
@@ -183,6 +185,17 @@ def acceleration_report(consent: Decision):
     if not consent.approve:
         raise HTTPException(403,"Wymagana zgoda")
     return acceleration.report(DATA)
+
+
+@app.get("/api/comfyui")
+def comfyui_report():
+    client = None
+    try:
+        client = comfyui.Client()
+        return client.status()
+    except (ValueError, comfyui.ComfyError) as exc:
+        return dict(connected=False, endpoint=client.origin if client else None,
+                    devices=[], models=[], error=str(exc))
 
 
 download={"status":"idle","bytes":0}
@@ -572,6 +585,25 @@ def advance(run_id: str):
                 result=montage(run,nid,clips,previous)
             elif kind == "edit":
                 result = dict(text="\n".join([x for x in [previous,data.get("text")] if x]))
+            elif kind == "text_to_image":
+                settings = comfyui.Settings.model_validate(data.get("comfy", {}))
+                if not settings.prompt:
+                    settings = settings.model_copy(update={"prompt":previous.strip()[:4000]})
+                folder = DATA/"runs"/run_id/nid
+                folder.mkdir(parents=True,exist_ok=True)
+
+                def progress(phase, queue_position):
+                    with LOCK:
+                        step = run["steps"][nid]
+                        value = dict(phase=phase, queuePosition=queue_position)
+                        if step.get("progress") != value and (step["state"]=="running" or phase.startswith("cancel_")):
+                            step["progress"] = value
+                            checkpoint(run)
+
+                cached = comfyui.generate(settings,comfyui.Client(),folder,DATA/"cache"/"comfyui",progress)
+                result = dict(text=settings.prompt,filename="image.png",note="ComfyUI · lokalny obraz",
+                              metadata=dict(cacheHit=cached,model=settings.model,seed=settings.seed,
+                                            streams=[dict(width=settings.width,height=settings.height)]))
             elif kind in {"image","audio"}:
                 folder = DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
@@ -819,7 +851,9 @@ def safe_config(w):
                       **({"board":[dict(text=x["text"],duration=x["duration"]) for x in n["data"]["board"]]}
                          if n["data"]["kind"]=="storyboard" and n["data"].get("board") else {}),
                       **({"reel":reel.Settings.model_validate(n["data"].get("reel",{})).model_dump()}
-                         if n["data"]["kind"]=="reel" else {})}}
+                         if n["data"]["kind"]=="reel" else {}),
+                      **({"comfy":comfyui.Settings.model_validate(n["data"].get("comfy",{})).model_dump()}
+                         if n["data"]["kind"]=="text_to_image" else {})}}
              for n in w["nodes"]]
     return {"name":w["name"],"nodes":nodes,"edges":[
         {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}
