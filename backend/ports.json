@@ -18,6 +18,7 @@
     "scene_generator": {"in": ["json", "image", "video"], "out": ["timeline", "json", "image", "video"]},
     "image": {"in": ["text"], "out": ["image", "text"]},
     "text_to_image": {"in": ["text"], "out": ["image", "text"]},
+    "image_to_video": {"in": ["image"], "out": ["video"]},
     "audio": {"in": ["text"], "out": ["audio", "text"]},
     "video": {"in": ["text"], "out": ["video", "text"]},
     "reel": {"in": ["timeline", "json", "image", "video", "audio", "subtitles"], "out": ["video", "timeline"]},

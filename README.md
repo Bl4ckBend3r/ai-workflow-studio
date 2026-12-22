@@ -84,6 +84,12 @@ Połącz port **JSON** bloku **Storyboard** z blokiem **Generator scen**. Możes
 
 Generator wykonuje lokalne zadania ComfyUI kolejno i używa cache dla każdej sceny. Podłącz jego **Oś czasu** oraz używane porty **Obraz** i **Wideo** do **Produkcji rolki**. Warstwy obrazu i wideo ustawione w Produkcji rolki mają pierwszeństwo. Podglądy i błędy są widoczne w edytorze i Historii. Polecenie **Generuj wybrane sceny** tworzy osobny wynik storyboardu z nowymi wariantami zaznaczonych scen i zachowuje pozostałe pliki.
 
+### Image-to-Video
+
+Połącz jeden artefakt **Obraz** z importu lub generatora, wybierz model i wpisz prompt ruchu. Studio obsługuje natywne szablony Wan 2.2 TI2V 5B FP16 oraz LTX-Video 2B 0.9.5. Menedżer modeli pokazuje wymagane pliki. Studio sprawdza ich dostępność w loaderach, potrzebne węzły i wolny VRAM zgłoszony przez ComfyUI. [Wan 2.2 w ComfyUI](https://docs.comfy.org/tutorials/video/wan/wan2_2) · [LTX-Video w ComfyUI](https://docs.comfy.org/tutorials/video/ltxv) · [Licencja LTX 2B 0.9.5](https://huggingface.co/Lightricks/LTX-Video/blob/main/ltx-video-2b-v0.9.5.license.txt)
+
+Na GPU z 16 GB zacznij od presetu **Oszczędny VRAM** (512 × 320, 16 FPS, około 2 s). Szacunki VRAM nie są pomiarami na RTX 4060 Ti. Można zmienić rozdzielczość, czas, FPS, kroki, CFG, ziarno i siłę obrazu w LTX. Czas wyniku zależy od liczby klatek obsługiwanej przez wybrany model. Obraz i WebM pozostają w lokalnych katalogach ComfyUI. Studio koduje MP4 bez audio, weryfikuje je przez FFprobe i udostępnia podgląd, pobieranie oraz typowany port **Wideo**. W Produkcji rolki wybierz blok jako źródło warstwy wideo. Cache korzysta z bajtów obrazu, grafu i endpointu. Po podmianie wag pod tą samą nazwą wyczyść cache Image-to-Video.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

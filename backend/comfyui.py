@@ -91,11 +91,12 @@ class Client:
         display_host = f"[{self.host}]" if ":" in self.host else self.host
         self.origin = f"http://{display_host}:{self.port}"
 
-    def request(self, method, path, body=None, limit=2*1024**2, *, timeout=7):
+    def request(self, method, path, body=None, limit=2*1024**2, *, timeout=7, content_type=None):
         conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         try:
-            headers = {"Content-Type":"application/json"} if body is not None else {}
-            conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+            headers = {"Content-Type":content_type or "application/json"} if body is not None else {}
+            payload = body if isinstance(body,bytes) or body is None else json.dumps(body)
+            conn.request(method, path, payload, headers)
             reply = conn.getresponse()
             if not 200 <= reply.status < 300:
                 message = ("ComfyUI odrzuciło graf. Sprawdź zgodność checkpointu i parametry."
@@ -152,16 +153,18 @@ class Client:
         return sorted(name for name in self.choices("KSampler","sampler_name")
                       if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",name))
 
-    def status(self):
+    def devices(self):
         stats = self.json("GET","/system_stats")
         if not isinstance(stats.get("system"), dict) or not isinstance(stats.get("devices"),list):
             raise ComfyError("Serwer nie zwrócił diagnostyki ComfyUI")
-        devices = [
+        return [
             dict(name=str(device.get("name",""))[:120], type=str(device.get("type",""))[:25],
                  freeBytes=memory(device.get("vram_free")), totalBytes=memory(device.get("vram_total")))
             for device in stats["devices"][:8] if isinstance(device,dict)
         ]
-        report = dict(connected=True, endpoint=self.origin, devices=devices, models=[], samplers=[])
+
+    def status(self):
+        report = dict(connected=True, endpoint=self.origin, devices=self.devices(), models=[], samplers=[])
         try:
             report["models"] = self.models()
         except ComfyError as exc:
@@ -173,12 +176,42 @@ class Client:
             pass
         return report
 
-    def submit(self, settings, job_id, prefix):
-        reply = self.json("POST","/prompt",dict(prompt=workflow(settings,prefix),prompt_id=job_id))
+    def submit(self, graph, job_id):
+        reply = self.json("POST","/prompt",dict(prompt=graph,prompt_id=job_id))
         raw = reply.get("prompt_id")
         if not isinstance(raw, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", raw):
             raise ComfyError("ComfyUI nie zwróciło identyfikatora zadania")
         return raw
+
+    @contextmanager
+    def job(self, graph, job_id, progress, *, timeout=600):
+        check_cancelled()
+        try:
+            job_id = self.submit(graph,job_id)
+            progress("queued",None)
+            yield self.wait(job_id,progress,timeout=timeout)
+        except Cancelled:
+            progress("cancel_"+self.cancel(job_id),None)
+            raise
+        except ComfyError:
+            self.cancel(job_id)
+            raise
+
+    def upload_image(self, data, extension):
+        if extension not in ("png","jpg","webp") or not 0 < len(data) <= PNG_LIMIT:
+            raise ValueError("Obraz dla ComfyUI musi być w formacie PNG, JPG lub WebP i mieć do 32 MiB")
+        filename = f"studio_{uuid.uuid4().hex}.{extension}"
+        boundary = uuid.uuid4().hex
+        header = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\ninput\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\n"
+            "Content-Type: application/octet-stream\r\n\r\n"
+        )
+        result = self.json("POST","/upload/image",header.encode()+data+f"\r\n--{boundary}--\r\n".encode(),
+                           content_type=f"multipart/form-data; boundary={boundary}",timeout=30)
+        if result.get("name")!=filename or result.get("subfolder") not in ("",None) or result.get("type")!="input":
+            raise ComfyError("ComfyUI nie potwierdziło nazwy przesłanego obrazu")
+        return filename
 
     def cancel(self, job):
         try:
@@ -246,19 +279,22 @@ class Client:
                 event.wait(pause)
 
     def image(self, record, prefix):
+        return self.output_file(record,prefix,OUTPUT,"png",PNG_LIMIT)
+
+    def output_file(self, record, prefix, node, extension, limit, *, timeout=7):
         try:
-            images = record["outputs"][OUTPUT]["images"]
-            if not isinstance(images,list) or len(images)!=1 or not isinstance(images[0],dict):
+            files = record["outputs"][node]["images"]
+            if not isinstance(files,list) or len(files)!=1 or not isinstance(files[0],dict):
                 raise ValueError
-            image = images[0]
+            item = files[0]
         except (ValueError, KeyError, TypeError) as exc:
-            raise ComfyError("ComfyUI nie zwróciło oczekiwanego obrazu") from exc
-        filename = image.get("filename")
-        if (not isinstance(filename,str) or not re.fullmatch(re.escape(prefix)+r"_[0-9]+_?\.png",filename)
-                or image.get("subfolder") not in ("",None) or image.get("type")!="output"):
-            raise ComfyError("ComfyUI nie zwróciło oczekiwanego obrazu")
+            raise ComfyError("ComfyUI nie zwróciło oczekiwanego pliku wyjściowego") from exc
+        filename = item.get("filename")
+        if (not isinstance(filename,str) or not re.fullmatch(re.escape(prefix)+r"_[0-9]+_?\."+extension,filename)
+                or item.get("subfolder") not in ("",None) or item.get("type")!="output"):
+            raise ComfyError("ComfyUI nie zwróciło oczekiwanego pliku wyjściowego")
         query = urlencode(dict(filename=filename,type="output",subfolder=""))
-        return self.request("GET","/view?"+query,limit=PNG_LIMIT)
+        return self.request("GET","/view?"+query,limit=limit,timeout=timeout)
 
 
 def memory(value):
@@ -331,23 +367,12 @@ def infer(settings, client, target, output, progress):
         raise ValueError("Wybrany checkpoint nie jest dostępny w lokalnym ComfyUI")
     if settings.sampler != DEFAULT_SAMPLER and settings.sampler not in client.samplers():
         raise ValueError("Wybrany sampler nie jest dostępny w lokalnym ComfyUI")
-    check_cancelled()
-    request_id = str(uuid.uuid4())
-    prefix = "studio_"+uuid.UUID(request_id).hex
-    job = request_id
-    try:
-        job = client.submit(settings,request_id,prefix)
-        progress("queued",None)
-        result = client.wait(job,progress)
+    request_id = uuid.uuid4()
+    prefix = "studio_"+request_id.hex
+    with client.job(workflow(settings,prefix),str(request_id),progress) as result:
         progress("download",None)
         data = client.image(result,prefix)
         check_png(data,settings)
         check_cancelled()
         write_png(target,data)
         write_png(output,data)
-    except Cancelled:
-        progress("cancel_"+client.cancel(job),None)
-        raise
-    except ComfyError:
-        client.cancel(job)
-        raise

@@ -54,7 +54,7 @@ class PortTests(unittest.TestCase):
 
     def test_untyped_edges_keep_old_rules(self):
         """Every pair accepted before typed ports still validates, except fixed-arity blocks tested elsewhere."""
-        old = sorted(main.KINDS - {"media", "storyboard", "scene_generator", "transcribe", "reel", "text_to_image"})
+        old = sorted(main.KINDS - {"media", "storyboard", "scene_generator", "transcribe", "reel", "text_to_image", "image_to_video"})
         for source in old:
             for target in old:
                 if (source, target) == ("video", "edit"):
@@ -101,7 +101,8 @@ class PortTests(unittest.TestCase):
         kinds = sorted(main.KINDS)
         for a in kinds:
             for b in kinds:
-                parent = {"transcribe": "audio", "reel": "storyboard", "scene_generator": "storyboard"}.get(a, "brief")
+                parent = {"transcribe": "audio", "reel": "storyboard", "scene_generator": "storyboard",
+                          "image_to_video": "image"}.get(a, "brief")
                 nodes = {"p": {"kind": parent}, "a": {"kind": a}, "b": {"kind": b}}
                 if a == "media":
                     nodes["a"]["assetType"] = "video"

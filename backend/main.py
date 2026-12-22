@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, media, model_manager, ports, reel, scene_generator, storyboard
+from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, scene_generator, storyboard
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"reel","media","storyboard","scene_generator","file","image","text_to_image","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"reel","media","storyboard","scene_generator","file","image","text_to_image","image_to_video","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -118,6 +118,8 @@ def validate(w: Workflow) -> list[str]:
             comfyui.Settings.model_validate(data.get("comfy", {}))
         if data["kind"]=="scene_generator":
             scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
+        if data["kind"]=="image_to_video":
+            image_video.Settings.model_validate(data.get("imageVideo", {}))
         if data["kind"]=="transcribe" and data.get("device","cpu") not in ("auto","cpu","gpu"):
             raise ValueError("Urządzenie Whisper: Auto, CPU lub GPU")
         if data["kind"]=="media" and data.get("asset"):
@@ -157,6 +159,8 @@ def validate(w: Workflow) -> list[str]:
             raise ValueError("Połącz oś czasu storyboardu z Produkcją rolki")
         if n["data"]["kind"]=="scene_generator" and inputs.count("json") != 1:
             raise ValueError("Podłącz jeden storyboard JSON do Generatora scen")
+        if n["data"]["kind"]=="image_to_video" and inputs != ["image"]:
+            raise ValueError("Podłącz jeden obraz do Image-to-Video")
         if n["data"]["kind"]=="transcribe" and len(inputs)!=1:
             raise ValueError("Transkrypcja wymaga jednego źródła")
         if n["data"]["kind"]=="edit" and "video" in inputs and (set(inputs)!={"video"} or len(inputs)>8
@@ -213,7 +217,7 @@ def comfyui_report():
 @app.get("/api/model-manager")
 def models_report():
     client, status = read_comfyui_status()
-    return model_manager.report(status, client)
+    return dict(model_manager.report(status, client), videoPresets=image_video.PRESETS)
 
 
 download={"status":"idle","bytes":0}
@@ -643,10 +647,7 @@ def advance(run_id: str):
                 result=montage(run,nid,clips,previous)
             elif kind == "edit":
                 result = dict(text="\n".join([x for x in [previous,data.get("text")] if x]))
-            elif kind == "text_to_image":
-                settings = comfyui.Settings.model_validate(data.get("comfy", {}))
-                if not settings.prompt:
-                    settings = settings.model_copy(update={"prompt":previous.strip()[:4000]})
+            elif kind in {"text_to_image","image_to_video"}:
                 folder = DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
 
@@ -658,10 +659,23 @@ def advance(run_id: str):
                             step["progress"] = value
                             checkpoint(run)
 
-                cached = comfyui.generate(settings,comfyui.Client(),folder,DATA/"cache"/"comfyui",progress)
-                result = dict(text=settings.prompt,filename="image.png",note="ComfyUI · lokalny obraz",
-                              metadata=dict(cacheHit=cached,model=settings.model,seed=settings.seed,
-                                            streams=[dict(width=settings.width,height=settings.height)]))
+                cli = comfyui.Client()
+                if kind=="image_to_video":
+                    images = [item for _, item in received if item["type"]=="image"]
+                    if len(images)!=1:
+                        raise ValueError("Port Image-to-Video musi dostarczyć dokładnie jeden artefakt obrazu")
+                    video = image_video.Settings.model_validate(data.get("imageVideo",{}))
+                    info = image_video.generate(video,cli,DATA,folder,images[0],progress)
+                    result = dict(text=video.prompt,filename="video.mp4",note="ComfyUI · lokalny klip",
+                                  metadata=dict(info,model=video.model,seed=video.seed))
+                else:
+                    settings = comfyui.Settings.model_validate(data.get("comfy", {}))
+                    if not settings.prompt:
+                        settings = settings.model_copy(update={"prompt":previous.strip()[:4000]})
+                    cached = comfyui.generate(settings,cli,folder,DATA/"cache"/"comfyui",progress)
+                    result = dict(text=settings.prompt,filename="image.png",note="ComfyUI · lokalny obraz",
+                                  metadata=dict(cacheHit=cached,model=settings.model,seed=settings.seed,
+                                                streams=[dict(width=settings.width,height=settings.height)]))
             elif kind in {"image","audio"}:
                 folder = DATA/"runs"/run_id/nid
                 folder.mkdir(parents=True,exist_ok=True)
@@ -949,7 +963,9 @@ def safe_config(w):
                       **({"comfy":comfyui.Settings.model_validate(n["data"].get("comfy",{})).model_dump()}
                          if n["data"]["kind"] in {"text_to_image","scene_generator"} else {}),
                       **({"sceneGenerator":scene_generator.Settings.model_validate(n["data"].get("sceneGenerator",{})).model_dump()}
-                         if n["data"]["kind"]=="scene_generator" else {})}}
+                         if n["data"]["kind"]=="scene_generator" else {}),
+                      **({"imageVideo":image_video.Settings.model_validate(n["data"].get("imageVideo",{})).model_dump()}
+                         if n["data"]["kind"]=="image_to_video" else {})}}
              for n in w["nodes"]]
     return {"name":w["name"],"nodes":nodes,"edges":[
         {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}

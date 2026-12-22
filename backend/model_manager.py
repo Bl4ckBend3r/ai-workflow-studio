@@ -24,6 +24,7 @@ class Model:
     workflow_url: str
     profile: dict | None = None
     dependencies: tuple[tuple[str,str], ...] = ()
+    video_template: str | None = None
 
 
 # VRAM figures are planning estimates for the listed profile, not hard minimums.
@@ -44,7 +45,16 @@ REGISTRY = (
           "https://huggingface.co/Wan-AI/Wan2.1-I2V-14B-480P", "Apache-2.0",
           36, "ComfyUI · Wan 2.1 Image-to-Video", "https://comfyanonymous.github.io/ComfyUI_examples/wan/#image-to-video",
           dependencies=(*WAN_COMMON, ("clip_vision","clip_vision_h.safetensors"))),
+    Model("Wan 2.2 TI2V 5B FP16", "image_to_video", "diffusion_models", "wan2.2_ti2v_5B_fp16.safetensors",
+          "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B", "Apache-2.0",
+          10, "Studio · Image-to-Video", "https://docs.comfy.org/tutorials/video/wan/wan2_2",
+          dependencies=(("vae","wan2.2_vae.safetensors"),WAN_COMMON[1]), video_template="wan22-5b"),
+    Model("LTX-Video 2B 0.9.5", "image_to_video", "checkpoints", "ltx-video-2b-v0.9.5.safetensors",
+          "https://huggingface.co/Lightricks/LTX-Video", "Open RAIL-M",
+          8, "Studio · Image-to-Video", "https://docs.comfy.org/tutorials/video/ltxv",
+          dependencies=(("text_encoders","t5xxl_fp16.safetensors"),), video_template="ltxv-2b"),
 )
+VIDEO_MODELS = {model.video_template:model for model in REGISTRY if model.video_template}
 
 
 def basename(name):
@@ -80,7 +90,17 @@ def describe(model, inventory, status, free):
     compatible_files = [name for name in (loader or []) if basename(name)==basename(model.filename)]
     sampler_list = status.get("samplers",[])
     profile_supported = bool(model.profile and (not sampler_list or model.profile["sampler"] in sampler_list))
-    if model.profile is None:
+    dependencies = [
+        dict(folder=folder,filename=filename,presence=presence(inventory,folder,filename))
+        for folder,filename in model.dependencies
+    ]
+    if model.video_template:
+        states = {installed, *(item["presence"] for item in dependencies)}
+        if model.folder=="checkpoints" and installed=="installed" and loader is not None and not compatible_files:
+            compatibility = "incompatible"
+        else:
+            compatibility = "unverified" if "unverified" in states else "compatible"
+    elif model.profile is None:
         compatibility = "incompatible"
     elif installed=="unverified" or loader is None:
         compatibility = "unverified"
@@ -88,27 +108,28 @@ def describe(model, inventory, status, free):
         compatibility = "incompatible"
     else:
         compatibility = "compatible"
-    dependencies = [
-        dict(folder=folder,filename=filename,presence=presence(inventory,folder,filename))
-        for folder,filename in model.dependencies
-    ]
     fits = None if free is None else free >= model.vram_gib*GIB
     recommendation = installed if compatibility=="compatible" and fits is True else None
+    if model.video_template and recommendation and any(item["presence"]=="missing" for item in dependencies):
+        recommendation = "missing"
     return dict(name=model.name, task=model.task, folder=model.folder, filename=model.filename,
                 source=model.source, license=model.license, estimateGiB=model.vram_gib, workflow=model.workflow,
                 workflowUrl=model.workflow_url, profile=model.profile, presence=installed,
-                compatibility=compatibility, dependencies=dependencies, fitsMemory=fits, recommendation=recommendation)
+                compatibility=compatibility, dependencies=dependencies, fitsMemory=fits, recommendation=recommendation,
+                videoTemplate=model.video_template)
 
 
 def checkpoint_options(status):
     names = checkpoints(status) or []
     free = available_vram(status)
-    known = {basename(model.filename):model for model in REGISTRY if model.folder=="checkpoints"}
+    known = {basename(model.filename):model for model in REGISTRY if model.task=="text_to_image"}
+    video_only = {basename(model.filename) for model in VIDEO_MODELS.values() if model.folder=="checkpoints"}
     options = []
     for name in names:
         model = known.get(basename(name))
-        row = (describe(model,{"checkpoints":[name]},status,free) if model else
-               dict(compatibility="unverified",recommendation=None,profile=None))
+        row = (describe(model,{"checkpoints":[name]},status,free) if model else dict(
+            compatibility="incompatible" if basename(name) in video_only else "unverified",
+            recommendation=None,profile=None))
         options.append(dict(value=name,compatibility=row["compatibility"],
                             recommended=row["recommendation"]=="installed",profile=row["profile"]))
     return sorted(options,key=lambda entry:(not entry["recommended"], entry["value"].casefold()))

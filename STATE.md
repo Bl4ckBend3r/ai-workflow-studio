@@ -12,6 +12,8 @@ Akceleracja GPU. **Narzędzia i modele** sprawdzają CUDA, wolny VRAM, FP16 i rz
 
 ComfyUI. Przywrócono Text-to-Image w palecie i edytorze. CFG i sampler są dostępne w formularzu, a lista samplerów pochodzi z lokalnego serwera. Podgląd i pobieranie korzystają z artefaktów PNG. Testy z atrapą API obejmują cache, anulowanie i przekazanie obrazu do sceny Reel.
 
-Menedżer modeli. Panel Narzędzia i modele pokazuje pliki ComfyUI, katalog SDXL i Wan 2.1, wolny VRAM oraz szacunki potrzebnej pamięci. Selektor Text-to-Image wyróżnia polecane checkpointy. Zgodność opiera się na nazwach i profilach. Workflow wideo pozostają w ComfyUI.
+Menedżer modeli. Panel Narzędzia i modele pokazuje pliki ComfyUI, katalog modeli, wolny VRAM oraz szacunki potrzebnej pamięci. Selektor Text-to-Image wyróżnia polecane checkpointy. Workflow Wan 2.1 pozostają w ComfyUI.
 
 Generator scen. Lokalny ComfyUI uzupełnia brakujące obrazy i zachowuje przypisane media. Blok zapisuje storyboard i oś czasu dla Reel, pokazuje postęp scen i generuje wybrane warianty w osobnym wykonaniu. Testy korzystają z zamockowanego API. Lokalny serwer ComfyUI był niedostępny.
+
+Image-to-Video. Szablony Wan 2.2 5B i LTX-Video 2B, konfigurowalny preset VRAM, wspólna kolejka ComfyUI oraz cache. MP4 zweryfikowane przez FFprobe trafia do wyników i portu Reel. Przetestowano z zamockowanym API i lokalnym FFmpeg. Rzeczywista inferencja niezweryfikowana z powodu niedostępnego ComfyUI.

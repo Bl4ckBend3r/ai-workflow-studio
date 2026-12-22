@@ -31,6 +31,7 @@ export default function ComfyFields({api, value = {}, change, disabled, sceneMod
         {value.model && !models.includes(value.model) && <option value={value.model}>{value.model}</option>}
         {options.map(option => <option key={option.value} value={option.value}>
           {option.value}{option.recommended && ' · polecany'}{option.compatibility==='unverified' && ' · zgodność niezweryfikowana'}
+          {option.compatibility==='incompatible' && ' · poza obsługą Text-to-Image'}
         </option>)}
       </select>
     </label>
