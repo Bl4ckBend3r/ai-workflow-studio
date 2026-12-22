@@ -1,19 +1,19 @@
 import React, {useEffect, useState} from 'react'
 
-export function useComfyStatus(api) {
+export function useComfyStatus(api, route = '/api/comfyui') {
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(false)
   const refresh = async () => {
     setBusy(true)
     try {
-      setStatus(await api('/api/comfyui'))
+      setStatus(await api(route))
     } catch (error) {
       setStatus({connected:false, models:[], devices:[], error:error.message})
     } finally {
       setBusy(false)
     }
   }
-  useEffect(() => { refresh() }, [api])
+  useEffect(() => { refresh() }, [api, route])
   return {status, busy, refresh}
 }
 

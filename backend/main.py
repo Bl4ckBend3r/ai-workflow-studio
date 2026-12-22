@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, media, ports, reel, storyboard
+from backend import acceleration, artifacts, catalog, comfyui, film, media, model_manager, ports, reel, storyboard
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -187,15 +187,26 @@ def acceleration_report(consent: Decision):
     return acceleration.report(DATA)
 
 
-@app.get("/api/comfyui")
-def comfyui_report():
+def read_comfyui_status():
     client = None
     try:
         client = comfyui.Client()
-        return client.status()
+        return client, client.status()
     except (ValueError, comfyui.ComfyError) as exc:
-        return dict(connected=False, endpoint=client.origin if client else None,
-                    devices=[], models=[], error=str(exc))
+        return client, dict(connected=False, endpoint=client.origin if client else None,
+                            devices=[], models=[], error=str(exc))
+
+
+@app.get("/api/comfyui")
+def comfyui_report():
+    _, status = read_comfyui_status()
+    return dict(**status, checkpointOptions=model_manager.checkpoint_options(status))
+
+
+@app.get("/api/model-manager")
+def models_report():
+    client, status = read_comfyui_status()
+    return model_manager.report(status, client)
 
 
 download={"status":"idle","bytes":0}

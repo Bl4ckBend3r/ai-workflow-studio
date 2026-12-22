@@ -4,6 +4,8 @@ import {Connection,useComfyStatus} from './ComfyStatus.jsx'
 export default function ComfyFields({api, value = {}, change, disabled}) {
   const connection = useComfyStatus(api)
   const models = connection.status?.models ?? []
+  const options = connection.status?.checkpointOptions ?? models.map(value => ({value}))
+  const choice = options.find(option => option.value === value.model)
   const samplers = connection.status?.samplers ?? []
   const selectedSampler = value.sampler || 'euler'
   const edit = (name, next) => change({...value, [name]:next})
@@ -27,9 +29,15 @@ export default function ComfyFields({api, value = {}, change, disabled}) {
       <select value={value.model || ''} onChange={e => edit('model',e.target.value)}>
         <option value="">Wybierz lokalny checkpoint</option>
         {value.model && !models.includes(value.model) && <option value={value.model}>{value.model}</option>}
-        {models.map(model => <option key={model} value={model}>{model}</option>)}
+        {options.map(option => <option key={option.value} value={option.value}>
+          {option.value}{option.recommended && ' · polecany'}{option.compatibility==='unverified' && ' · zgodność niezweryfikowana'}
+        </option>)}
       </select>
     </label>
+    {choice?.profile && choice.compatibility==='compatible' &&
+      <button type="button" className="secondary" onClick={()=>change({...value,...choice.profile})}>
+        Użyj profilu modelu
+      </button>}
     <label>Sampler
       <select value={selectedSampler} onChange={e => edit('sampler',e.target.value)}>
         {[...new Set([selectedSampler,'euler',...samplers])].map(sampler =>

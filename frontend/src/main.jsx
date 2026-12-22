@@ -10,6 +10,7 @@ import {portRules} from './ports.js';
 import ReelFields from './ReelFields.jsx';
 import {ComfyStatus} from './ComfyStatus.jsx';
 import ComfyFields from './ComfyFields.jsx';
+import ModelsPanel from './ModelsPanel.jsx';
 
 const ports=portRules(portSpec);
 const portInfo=t=>portSpec.types[t]||{label:'Dowolny',color:'#8793aa'};
@@ -214,6 +215,7 @@ function SystemPage({tools}){
  <button disabled={job.status==='running'} className="primary" onClick={()=>approve('package','Pobrać wskazany pakiet z npm i zweryfikować go?',update)}>Pobierz i sprawdź</button>
  {job.status==='running'&&<progress value={job.bytes} max={pkg.size}/>}
  {job.status==='verified'&&<p>Zweryfikowano pakiet. Nie zainstalowano.</p>}{job.error&&<p className="error-text">{job.error}</p>}</div></>}
+ <ModelsPanel api={api}/>
  </section>
 }
 // Colour of an untyped port: the media type currently passing through it.

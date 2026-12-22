@@ -11,3 +11,5 @@ Whisper z rzeczywistym modelem nadal jest niezweryfikowany. Napisy trafiają do 
 Akceleracja GPU. **Narzędzia i modele** sprawdzają CUDA, wolny VRAM, FP16 i rzeczywiste kodowanie NVENC. Whisper obsługuje Auto, CPU i GPU. Zapisane bloki bez wyboru używają CPU, a Auto może ponowić na CPU. Reel opcjonalnie koduje końcowy MP4 przez NVENC z rezerwą libx264. Test sprzętowy NVENC na RTX 4060 Ti przeszedł.
 
 ComfyUI. Przywrócono Text-to-Image w palecie i edytorze. CFG i sampler są dostępne w formularzu, a lista samplerów pochodzi z lokalnego serwera. Podgląd i pobieranie korzystają z artefaktów PNG. Testy z atrapą API obejmują cache, anulowanie i przekazanie obrazu do sceny Reel.
+
+Menedżer modeli. Panel Narzędzia i modele pokazuje pliki ComfyUI, katalog SDXL i Wan 2.1, wolny VRAM oraz szacunki potrzebnej pamięci. Selektor Text-to-Image wyróżnia polecane checkpointy. Zgodność opiera się na nazwach i profilach. Workflow wideo pozostają w ComfyUI.

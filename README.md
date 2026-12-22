@@ -76,6 +76,8 @@ Dodaj **Text-to-Image** z palety i wybierz checkpoint, prompty, ziarno, rozdziel
 
 Identyczne żądania korzystają z lokalnego cache. Po zastąpieniu pliku checkpointu użyj nowej nazwy modelu, aby odróżnić wyniki.
 
+Panel **Narzędzia i modele** odczytuje z ComfyUI checkpointy, modele dyfuzji, VAE, enkodery i LoRA. Katalog wiąże pliki z profilami Studio i przykładami ComfyUI tylko na podstawie znanych nazw. Szacowany VRAM odnosi się do wskazanego profilu. Rekomendacje wykorzystują wolny VRAM zgłoszony przez serwer. Workflow wideo Wan można otworzyć w ComfyUI. Katalog udostępnia odnośniki do źródeł i licencji. [SDXL Base](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) · [SDXL Turbo](https://huggingface.co/stabilityai/sdxl-turbo) · [Przykłady Wan 2.1](https://comfyanonymous.github.io/ComfyUI_examples/wan/)
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

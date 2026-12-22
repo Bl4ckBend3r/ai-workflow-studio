@@ -109,11 +109,11 @@ class Client:
         finally:
             conn.close()
 
-    def json(self, method, path, body=None, **options):
+    def json(self, method, path, body=None, *, expect=dict, **options):
         raw = self.request(method, path, body, **options)
         try:
             data = json.loads(raw) if raw else {}
-            if not isinstance(data, dict):
+            if not isinstance(data, expect):
                 raise ValueError
             return data
         except ValueError as exc:
@@ -133,6 +133,18 @@ class Client:
 
     def models(self):
         return sorted(name for name in self.choices("CheckpointLoaderSimple","ckpt_name") if len(name)<=240)
+
+    def model_files(self, folder):
+        try:
+            names = self.json("GET",f"/models/{folder}",expect=list)
+        except ComfyError as exc:
+            legacy = {"diffusion_models":"unet","text_encoders":"clip"}.get(folder)
+            if exc.status!=404 or legacy is None:
+                raise
+            names = self.json("GET",f"/models/{legacy}",expect=list)
+        if any(not isinstance(name,str) or not name or len(name)>1024 for name in names):
+            raise ComfyError("Niepoprawna lista plików modeli z ComfyUI")
+        return sorted(set(names))
 
     def samplers(self):
         return sorted(name for name in self.choices("KSampler","sampler_name")
