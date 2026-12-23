@@ -11,7 +11,7 @@ const controls = [
 ]
 
 const renderers = {auto:'Automatycznie według sceny', 'hyperframes-2':'HyperFrames 2.0',
-  classic:'HyperFrames klasyczny',ffmpeg:'FFmpeg · uproszczona scena'}
+  classic:'HyperFrames klasyczny',remotion:'Remotion',ffmpeg:'FFmpeg · uproszczona scena'}
 const treatments = [
   ['mask','Maska tła',{full:'Pełny kadr',rounded:'Zaokrąglona',diagonal:'Ukośna',oval:'Owalna'}],
   ['gradient','Gradient',{none:'Wyłączony',shade:'Przyciemnienie od dołu',spotlight:'Światło punktowe'}],
@@ -119,7 +119,7 @@ export default function SceneVisualFields({scene, api, change}) {
         <button type="button" className="secondary" disabled={bars.length>=5}
           onClick={()=>edit('bars',[...bars,{label:'',value:0}])}>Dodaj słupek</button>
       </details>
-      {['auto','hyperframes-2'].includes(visual.renderer) && <details>
+      {['auto','hyperframes-2','remotion'].includes(visual.renderer) && <details>
         <summary>Warstwy i klatki kluczowe</summary>
         <div className="two">{treatments.map(([key,title,choices])=><label key={key}>{title}
           <select value={visual.treatment?.[key] || ''} onChange={event=>updateTreatment(key,event.target.value || null)}>
@@ -154,7 +154,8 @@ export default function SceneVisualFields({scene, api, change}) {
       </>}
       {error && <p role="alert" className="error-text">{error}</p>}
       {preview?.version===version && <>
-        <p className="subtle">{catalog.templates[preview.template]?.label} · {renderers[preview.renderer]} · próbka bez mediów</p>
+        <p className="subtle">{catalog.templates[preview.template]?.label} · {renderers[preview.renderer]} ·
+          {preview.renderer==='remotion'?' szkic Visual Engine bez mediów':' próbka bez mediów'}</p>
         <iframe title="Podgląd animacji sceny" className="scene-visual-preview" sandbox="allow-scripts"
           srcDoc={preview.html} width={preview.width} height={preview.height}/>
       </>}

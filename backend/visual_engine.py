@@ -66,7 +66,7 @@ class Options(BaseModel):
     palette: str | None = None
     transition: str | None = None
     bars: list[Bar] = Field(default_factory=list,max_length=5)
-    renderer: Literal["auto", "classic", "hyperframes-2", "ffmpeg"] | None = None
+    renderer: Literal["auto", "classic", "hyperframes-2", "remotion", "ffmpeg"] | None = None
     safeZones: bool = True
     motion: dict[Literal["media", "title", "overlay", "chart", "counter"], Motion] = Field(default_factory=dict)
     counter: Counter | None = None
@@ -116,14 +116,15 @@ def resolve(options, text, prompt=""):
                               "modern-motion-graphics", "product-showcase"}
     if options.renderer == "ffmpeg":
         visual.update(renderer="ffmpeg", safeZones=options.safeZones)
-    if options.renderer == "hyperframes-2" or (
+    if options.renderer in {"hyperframes-2","remotion"} or (
         options.renderer == "auto" and (structured or options.bars or options.motion or options.counter
                                         or options.treatment or template == "parallax")
     ):
         default = dict(mask="rounded" if template == "product-showcase" else "full",
                        gradient="spotlight" if template == "modern-motion-graphics" else "shade",
                        shadow="soft", parallax=.65 if template == "parallax" else 0)
-        visual.update(renderer="hyperframes-2", safeZones=options.safeZones,
+        visual.update(renderer="remotion" if options.renderer == "remotion" else "hyperframes-2",
+                      safeZones=options.safeZones,
                       motion={layer: motion.model_dump() for layer, motion in options.motion.items()},
                       counter=options.counter.model_dump() if options.counter else None,
                       treatment=dict(default, **(options.treatment.model_dump(exclude_none=True)

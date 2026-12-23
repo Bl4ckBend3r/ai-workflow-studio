@@ -118,6 +118,12 @@ W ustawieniach warstw można zmienić maskę tła, gradient, cień tekstu i sił
 
 FFmpeg jest dostępny ręcznie i uruchamia się automatycznie, gdy HyperFrames lub Chrome jest niedostępny albo oba tryby HyperFrames odrzucą scenę. Uproszczony klip zachowuje lokalne tła, podstawowy tekst, napisy i oś czasu. Efekty HTML/CSS wymagają HyperFrames.
 
+### Remotion (opcjonalnie)
+
+W storyboardzie lub kreatorze Smart Reel wybierz **Remotion**. Kompozycja React korzysta z tych samych szablonów, zegara, warstw i animacji Visual Engine. Przejścia pozostają częścią montażu rolki. Edytor pokazuje szkic animacji bez mediów, a po renderowaniu klip sceny jest dostępny w **Rezultatach**. Błąd lub brak Remotion przełącza scenę na HyperFrames, a następnie na uproszczony FFmpeg.
+
+Panel **Integracje** wskazuje brakujące pakiety i narzędzia. Opcjonalny runtime wymaga lokalnego Node.js, Chrome oraz zgodnych wersji 4.x `remotion`, `@remotion/bundler` i `@remotion/renderer`, a także `react` i `react-dom`. Ustaw `STUDIO_REMOTION_ROOT`, aby wskazać katalog zawierający istniejący `node_modules`. Domyślnie Studio sprawdza katalog `frontend`. Studio nie instaluje pakietów ani przeglądarki. [Dokumentacja Remotion](https://www.remotion.dev/docs/ssr) i [warunki licencji](https://www.remotion.dev/docs/license).
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

@@ -103,16 +103,16 @@ def visual_overlay(visual, overlay, engine2=False):
     return f'<div class="ve-effect ve-{overlay}"{motion} aria-hidden="true">{body}</div>'
 
 
-def composition(scene, width, height, preset, subtitles, *, preview=False):
+def composition(scene, width, height, preset, subtitles, *, preview=False, react=False):
     bg, accent, ink = preset.colors
     font = preset.font
     visual = scene.get("visual")
-    engine2 = visual is not None and visual.get("renderer") == "hyperframes-2"
+    engine2 = visual is not None and visual.get("renderer") in {"hyperframes-2","remotion"}
     template = visual["template"] if visual else ""
     if visual:
         bg, accent, ink = CATALOG["palettes"][visual["palette"]]["colors"]
         font = CATALOG["typography"][visual["typography"]]["font"]
-    media_parts, text_parts, track = [], [], 0
+    media_parts, text_parts, react_media, track = [], [], [], 0
     for layer in scene["layers"]:
         start, end = layer["start"], layer["end"]
         timing = f'data-on="{start}" data-off="{end}"'
@@ -120,7 +120,11 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
             timing += f' data-motion="{"title" if layer["role"] == "text" else "media"}"'
             if layer["role"] in {"image","video"} and media_parts:
                 timing += " data-foreground"
-        if layer["role"] == "image":
+        if react and layer["role"] in {"image","video"}:
+            target = f"react-media-{len(react_media)}"
+            react_media.append(dict(id=target, file=layer["file"], role=layer["role"], start=start, end=end))
+            media_parts.append(f'<div id="{target}" class="media layer" {timing}></div>')
+        elif layer["role"] == "image":
             media_parts.append(f'<img class="media layer" {timing} src="{layer["file"]}">')
         elif layer["role"] == "video":
             # HyperFrames captures native video frames using its standard clip contract.
@@ -174,13 +178,14 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
         content = f'<div class="hf2-content">{counter}{content}</div>'
         if preview and safe:
             content += '<div class="hf2-guide" aria-hidden="true"></div>'
-    return f"""<!doctype html><meta charset="utf-8">{security}<style>{CSS}{VISUAL_CSS if visual else ''}{hyperframes_engine.CSS if engine2 else ''}</style>
+    css = CSS + (VISUAL_CSS if visual else "") + (hyperframes_engine.CSS if engine2 else "")
+    markup = f"""
     <main class="{layout}"{treatment} data-composition-id="root" data-start="0" data-duration="{duration}"
       data-width="{width}" data-height="{height}" style="width:{width}px;height:{height}px;
       --bg:{bg};--accent:{accent};--ink:{ink};--font:{font};--title:{round(min(width,height)*0.084)}px">
     <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{content}
-    </main>
-    <script>
+    </main>"""
+    script = f"""
     const nodes = [...document.querySelectorAll('.layer')], words = [...document.querySelectorAll('[data-word-start]')];
     const duration={duration}, camera={json.dumps(scene["camera"])}, motion={json.dumps(preset.motion)};
     const template={json.dumps(template)}, easing={json.dumps(easing)}, effect=document.querySelector('.ve-effect');
@@ -232,5 +237,8 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
     }}
     const tl={{duration:()=>duration,totalDuration:()=>duration,seek,pause:()=>tl,play:()=>tl,
       time:t=>t===undefined?time:seek(t),totalTime:t=>t===undefined?time:seek(t),paused:()=>true}};
-    seek(0);window.__timelines={{root:tl}};{playback}
-    </script>"""
+    """
+    if react:
+        return css, markup, script, react_media
+    return (f'<!doctype html><meta charset="utf-8">{security}<style>{css}</style>{markup}'
+            f'<script>{script}seek(0);window.__timelines={{root:tl}};{playback}</script>')

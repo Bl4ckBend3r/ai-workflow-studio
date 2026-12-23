@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_visual, storyboard, visual_engine
+from backend import acceleration, artifacts, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_visual, remotion_adapter, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, check_cancelled, run_command
 
@@ -274,11 +274,14 @@ def scene_key(scene, settings, versions, known):
               for layer in scene["layers"] if layer["role"] in {"video","image","text"}]
     config = dict(layers=visual, duration=scene["duration"], camera=scene["camera"],
                   captions=scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
-                  size=dimensions(settings), fps=settings.fps, tools=versions)
+                  size=dimensions(settings), fps=settings.fps,
+                  tools={name: version for name,version in versions.items() if name != "remotion"})
     if scene.get("renderMode") == "ffmpeg":
         config["renderer"] = "ffmpeg"
-        config["tools"] = {name: version for name,version in versions.items()
-                           if name not in {"hyperframes", "browser"}}
+        config["tools"].pop("hyperframes", None)
+        config["tools"].pop("browser", None)
+    elif scene.get("renderMode") == "remotion":
+        config.update(renderer="remotion", remotion=versions.get("remotion"))
     if "visual" in scene:
         controls = scene["visual"]
         config["visual"] = dict(controls,colors=visual_engine.CATALOG["palettes"][controls["palette"]]["colors"],
@@ -341,6 +344,9 @@ def cached_scene(cachedir, scene, settings, tools, versions, env, known):
                 if renderer == "ffmpeg":
                     reel_fallback.render(staged, working, tools["ffmpeg"], dimensions(settings), settings.fps,
                                          preset, settings.captionStyle)
+                elif renderer == "remotion":
+                    remotion_adapter.render(staged, working, tools["remotion"], dimensions(settings), settings.fps,
+                                            preset, settings.captionStyle)
                 else:
                     source = reel_visual.composition(staged, *dimensions(settings), preset, settings.captionStyle)
                     (working/"index.html").write_text(source, encoding="utf-8")
@@ -364,15 +370,25 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
     for scene in scenes:
         visual = scene.get("visual", {})
         renderer = visual.get("renderer", "classic")
-        candidates = [(renderer, scene)]
-        if renderer == "hyperframes-2":
+        candidates, failures = [], []
+        hyperframes_scene = scene
+        if renderer == "remotion":
+            runtime = tools["remotion"]
+            if runtime["missing"]:
+                failures.append("Remotion: brakuje " + ", ".join(runtime["missing"]))
+            else:
+                candidates.append(("remotion", dict(scene, renderMode="remotion")))
+            renderer = "hyperframes-2"
+            visual = dict(visual, renderer=renderer)
+            hyperframes_scene = dict(scene, visual=visual)
+        if renderer != "ffmpeg" and tools.get("hyperframes"):
+            candidates.append((renderer, hyperframes_scene))
+        elif renderer != "ffmpeg":
+            failures.append("HyperFrames lub Chrome jest niedostępny")
+        if renderer == "hyperframes-2" and tools.get("hyperframes"):
             classic = {key: value for key, value in visual.items()
                        if key not in {"renderer", "safeZones", "motion", "counter", "treatment"}}
             candidates.append(("classic", dict(scene, visual=classic)))
-        if renderer == "ffmpeg" or not tools.get("hyperframes"):
-            if renderer != "ffmpeg":
-                scene["renderFallback"] = "HyperFrames lub Chrome jest niedostępny"
-            candidates.clear()
         candidates.append(("ffmpeg", dict(scene, renderMode="ffmpeg")))
         for renderer, candidate in candidates:
             try:
@@ -381,7 +397,9 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
             except SceneRenderError as exc:
                 if renderer == "ffmpeg":
                     raise
-                scene["renderFallback"] = str(exc)
+                failures.append(str(exc))
+        if failures:
+            scene["renderFallback"] = " · ".join(failures)
         scene["renderer"] = renderer
         hits += int(cached)
         clip = folder/f"clip-{scene['scene']:02}.mp4"
@@ -494,6 +512,13 @@ def render(settings, received, root, folder):
     versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{}),
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
+    if any(scene.visual and scene.visual.renderer == "remotion" for scene in scenes):
+        runtime = tools["remotion"] = remotion_adapter.detect(resolve_tool("node"), chrome)
+        if not runtime["missing"]:
+            versions["remotion"] = dict(packages=runtime["versions"], templates=[
+                fingerprint(path,{}) for path in (Path(remotion_adapter.__file__),
+                    remotion_adapter.SOURCE/"scene.jsx",remotion_adapter.SOURCE/"render.cjs")],
+                chrome=Path(chrome).stat().st_mtime_ns, node=Path(runtime["node"]).stat().st_mtime_ns)
     if chrome and tools["hyperframes"] and any(not scene.visual or scene.visual.renderer != "ffmpeg" for scene in scenes):
         env = dict(tool_environment("node","ffmpeg","ffprobe"), HYPERFRAMES_BROWSER_PATH=chrome,
                    HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
@@ -536,7 +561,7 @@ def render(settings, received, root, folder):
     outputs = [(chart_path,"timeline",None)]
     width, height = dimensions(settings)
     for scene, clip in zip(compiled, clips):
-        if scene.get("visual", {}).get("renderer") in {"hyperframes-2", "ffmpeg"} or clip["renderer"] == "ffmpeg":
+        if scene.get("visual", {}).get("renderer") in {"hyperframes-2", "remotion", "ffmpeg"} or clip["renderer"] == "ffmpeg":
             outputs.append((folder/f"clip-{scene['scene']:02}.mp4", "video",
                             {"scenePreview": True, "scene": scene["id"], "duration": scene["duration"],
                              "renderer": clip["renderer"], "width": width, "height": height}))

@@ -99,6 +99,7 @@ function FilmFields({data,change,disabled}){
 function Wizard({load,tools,active}){
  const [data,set]=useState(preset),[topic,title]=useState('Poranek')
  const [production,setProduction]=useState('fast'),[provider,pick]=useState('codex')
+ const [renderer,setRenderer]=useState('auto')
  const [planning,setPlanning]=useState(false),[error,setError]=useState('')
  const missing=['hyperframes','node','ffmpeg','ffprobe'].filter(k=>!tools.some(t=>t.name===k&&t.installed))
  const validSetup=topic.trim()&&Number.isInteger(data.scenes)&&data.scenes>=1&&data.scenes<=12&&Number.isInteger(data.duration)&&data.duration>=data.scenes&&data.duration<=60
@@ -111,7 +112,7 @@ function Wizard({load,tools,active}){
  function openReel(plan){
   const frames=data.duration*data.fps, base=Math.floor(frames/data.scenes)
   const scenes=plan.scenes.map(({visualTemplate,...scene},i)=>({...scene,id:`scene-${i+1}`,
-   visual:{template:'auto',suggestion:visualTemplate||null,renderer:'auto'},
+   visual:{template:'auto',suggestion:visualTemplate||null,renderer},
    duration:Math.floor((base+(i<frames%data.scenes?1:0))*1000/data.fps)/1000}))
   if(production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
    scenes[Math.floor(scenes.length/2)].motionPrompt='Slow camera push, subtle movement, keep the same subject and lighting'
@@ -154,6 +155,11 @@ function Wizard({load,tools,active}){
  <option value="fast">Fast · SDXL i animacja proceduralna</option>
  <option value="quality">Quality · SDXL i wybrane klipy LTX</option>
  <option value="premium">Premium · SDXL i wybrane klipy Wan</option></select></label>
+ <label>Renderer scen Smart Reel<select value={renderer} onChange={e=>setRenderer(e.target.value)}>
+ <option value="auto">Automatycznie według sceny</option><option value="hyperframes-2">HyperFrames 2.0</option>
+ <option value="remotion">Remotion</option><option value="ffmpeg">FFmpeg</option></select></label>
+ {renderer==='remotion'&&!tools.some(t=>t.name==='remotion'&&t.installed)&&
+  <p className="subtle">Remotion jest niedostępny. Szczegóły w Integracjach.</p>}
  <label>Agent planowania<select value={provider} onChange={e=>pick(e.target.value)}><option value="codex">Codex</option><option value="claude">Claude Code</option></select></label>
  <button type="button" disabled={!validSetup||planning||active} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
  <button type="button" className="secondary reel-start" disabled={!valid||planning||active} onClick={manualReel}>Użyj wpisanych scen</button>

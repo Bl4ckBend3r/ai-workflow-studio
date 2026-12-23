@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, reel_visual, scene_generator, storyboard, visual_engine
+from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, reel_visual, remotion_adapter, scene_generator, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -39,7 +39,7 @@ TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://de
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
 TOOLS.update(chrome="https://www.google.com/chrome/",npm="https://docs.npmjs.com/")
 TOOLS.update(whisper="https://github.com/openai/whisper",blender="https://www.blender.org/download/",
-             gemini="https://github.com/google-gemini/gemini-cli",remotion="https://www.remotion.dev/",
+             gemini="https://github.com/google-gemini/gemini-cli",
              **{"mcp-video":"https://modelcontextprotocol.io/"})
 ID = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 
@@ -185,7 +185,7 @@ def health():
 
 @app.get("/api/tools")
 def tools():
-    return catalog.catalog(TOOLS)
+    return [*catalog.catalog(TOOLS), remotion_adapter.diagnostics()]
 
 
 @app.get("/api/system")
@@ -842,9 +842,8 @@ def advance(run_id: str):
                 fallback_count = metadata.get("rendererFallbacks", 0)
                 fallback = f" · zastąpiono renderer w {fallback_count} scenach" if fallback_count else ""
                 engines = metadata.get("sceneRenderers", [])
-                label = "HyperFrames + FFmpeg" if "ffmpeg" in engines else "HyperFrames"
-                if engines and set(engines) == {"ffmpeg"}:
-                    label = "FFmpeg"
+                names = {"classic":"HyperFrames","hyperframes-2":"HyperFrames","remotion":"Remotion","ffmpeg":"FFmpeg"}
+                label = " + ".join(dict.fromkeys(names[engine] for engine in engines)) or "HyperFrames"
                 result = dict(text="", filename="video.mp4", metadata=metadata,
                               note=f"{label} · {metadata['scenes']} scen · {metadata['cacheHits']} z cache{fallback}")
             else: result = {"text":previous,"note":"Zebrano tekst"}
