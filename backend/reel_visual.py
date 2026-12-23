@@ -88,8 +88,7 @@ VISUAL_CSS = """
 """
 
 
-def visual_overlay(visual, engine2=False):
-    overlay = visual["overlay"]
+def visual_overlay(visual, overlay, engine2=False):
     if overlay=="none":
         return ""
     body = "<i></i><i></i>"
@@ -154,12 +153,16 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
                 "addEventListener('resize',fit);fit();"
                 "requestAnimationFrame(function tick(t){seek((t/1000)%duration);requestAnimationFrame(tick)});") if preview else ""
     layout = f"ve ve-{template}" if visual else preset.layout
-    overlay = visual_overlay(visual, engine2) if visual else ""
+    overlay = visual_overlay(visual, visual["overlay"], engine2) if visual else ""
     easing = visual["easing"] if visual else "linear"
     content = "".join(text_parts + cues)
     treatment = ""
     if engine2:
         layout += " hf2 " + ("hf2-wide" if width > height else "hf2-square" if width == height else "hf2-portrait")
+        if visual["bars"] or visual["overlay"] == "bars":
+            layout += " hf2-chart"
+            if visual["overlay"] != "bars":
+                overlay += visual_overlay(visual, "bars", engine2)
         style = visual["treatment"]
         depth = "on" if style["parallax"] else "off"
         treatment = (f' data-mask="{style["mask"]}" data-gradient="{style["gradient"]}"'

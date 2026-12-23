@@ -58,3 +58,5 @@ Rzeczywisty render dwóch scen (1,50 s i 1,25 s) z obrazem i klipem w tle, wykre
 HyperFrames 2.0 obsługuje maski tła, gradienty, cienie i konfigurowalną paralaksę obrazu oraz wideo. Podgląd udostępnia trzy proporcje. FFmpeg działa także jako renderer awaryjny bez Chrome i HyperFrames, zachowując tła, podstawowy tekst, napisy i oś czasu.
 
 Obejrzano klatki rzeczywistych renderów 9:16 i 16:9 oraz klatkę awaryjnego FFmpeg. We wszystkich renderach FFprobe potwierdził 36 i 30 klatek scen (1,50 s i 1,25 s), 24 FPS i 2,75 s łącznie. Przy obu proporcjach HyperFrames ponowne wykonanie pobrało obie sceny z cache. Build frontendu przeszedł. Backend zaliczył 100 testów i pominął 5 opcjonalnych.
+
+W HyperFrames 2.0 wykres ze storyboardu i nakładka szablonu mogą działać w tej samej scenie z niezależnym ruchem. Zaliczone 10 testów celowanych. Dwie klatki próbki potwierdziły osobne fazy animacji. FFprobe potwierdził 36 klatek w 1,50 s, a ponowne wykonanie użyło cache.

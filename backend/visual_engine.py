@@ -111,8 +111,6 @@ def resolve(options, text, prompt=""):
         template = options.suggestion or automatic(text,prompt,options.bars)
     controls = {key:getattr(options,key) or TEMPLATES[template][key] for key in
                 ("easing","camera","overlay","typography","palette","transition")}
-    if options.bars and options.overlay is None and options.renderer in {"auto", "hyperframes-2"}:
-        controls["overlay"] = "bars"
     visual = dict(template=template,bars=[bar.model_dump() for bar in options.bars],**controls)
     structured = template in {"animated-infographics", "kinetic-typography", "educational-explainer",
                               "modern-motion-graphics", "product-showcase"}

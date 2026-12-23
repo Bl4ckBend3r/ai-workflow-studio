@@ -17,13 +17,15 @@ CSS = """
 .hf2[data-shadow=soft] .copy{text-shadow:0 .06em .18em #000}
 .hf2[data-shadow=strong] .copy{text-shadow:0 .07em .12em #000,0 0 .11em #000}
 .hf2.hf2-wide .ve-bars{inset:12% 9% 19% 52%}
-.hf2-wide.ve-animated-infographics .copy{right:53%;bottom:16%}
-.hf2-wide.ve-animated-infographics .hf2-counter{top:26%;right:53%}
+.hf2-wide.hf2-chart .copy{right:53%;bottom:16%}
+.hf2-wide.hf2-chart .hf2-counter{top:26%;right:53%}
 .hf2.hf2-square .ve-bars{inset:10% 10% 48%}
 .hf2-square.ve-animated-infographics .copy{bottom:8%}
 .hf2-safe .hf2-content{clip-path:inset(10% 12% 20% 8%)}
 .hf2-safe .copy{bottom:28%;left:10%;right:14%}
 .hf2-safe.ve-kinetic-typography .copy{bottom:38%}
+.hf2-portrait.hf2-chart .copy{bottom:25%}
+.hf2-square.hf2-chart .copy{bottom:9%}
 .hf2-safe .ve-bars{inset:15% 16% 51% 11%}
 .hf2-safe .subtitle.bottom{bottom:21%}
 .hf2-safe .subtitle.top{top:12%}

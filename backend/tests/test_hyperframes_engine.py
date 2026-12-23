@@ -80,6 +80,20 @@ class HyperFramesEngineTests(unittest.TestCase):
         self.assertIn('hf2-square',square["html"])
         self.assertEqual(client.post("/api/reel/visual-preview?format=custom",json=scene).status_code,422)
 
+    def test_chart_and_template_overlay_keep_separate_motion(self):
+        options = {"renderer":"hyperframes-2","template":"minimalist-editorial",
+                   "bars":[{"label":"Maj","value":70}],
+                   "motion":{"overlay":{"start":.1},"chart":{"start":.5}}}
+        scene = dict(text="Wyniki",duration=1.5,visual=options)
+        markup = client.post("/api/reel/visual-preview",json=scene).json()["html"]
+        self.assertIn('ve-rule" data-motion="overlay"', markup)
+        self.assertEqual(markup.count('ve-bars" data-motion="chart"'), 1)
+        self.assertIn("Maj · 70%", markup)
+        options["renderer"] = "classic"
+        classic = client.post("/api/reel/visual-preview",json=scene).json()["html"]
+        self.assertIn('ve-rule"', classic)
+        self.assertNotIn("Maj · 70%", classic)
+
     def test_fallback_has_separate_cache_and_cancellation_does_not_retry(self):
         visual = visual_engine.resolve(visual_engine.Options(renderer="hyperframes-2"), "A")
         scene = dict(visual=visual,camera=visual["camera"],captions=[],layers=[],duration=1,scene=1)
