@@ -1,5 +1,5 @@
 import React, {useEffect, useState, useRef} from 'react'
-import {layerAsset,layerEnd,readSrt,storyboardMedia} from './timeline.mjs'
+import {layerAsset,layerEnd,layerPose,readSrt,storyboardMedia} from './timeline.mjs'
 
 function TimedMedia({file,layer,time,playing}) {
   const ref = useRef(null)
@@ -23,7 +23,7 @@ function TimedMedia({file,layer,time,playing}) {
     const element = ref.current
     return ()=>element?.pause()
   },[file.url])
-  return video ? <video ref={ref} src={file.url} playsInline muted onLoadedMetadata={sync}/> :
+  return video ? <video ref={ref} src={file.url} style={layerPose(layer,time,layer.end)} playsInline muted onLoadedMetadata={sync}/> :
     <audio ref={ref} src={file.url} onLoadedMetadata={sync}/>
 }
 
@@ -53,19 +53,23 @@ export default function TimelinePreview({scene,layers,sources,time,duration,play
     const backdrops = storyboardMedia(scene,sources).filter(file=>!file.duration||time<file.duration)
     visuals.unshift(...backdrops.map(file=>({i:file.id,file,layer:{role:file.type,start:0,end:duration}})))
   }
-  const titles = declared.has('text') ? active.filter(x=>x.layer.role==='text').map(x=>x.layer.text) : [scene?.text]
+  const titles = declared.has('text') ? active.filter(x=>x.layer.role==='text') :
+    [{i:'default',layer:{text:scene?.text,start:0,end:duration}}]
   const cues = active.flatMap(({layer,file})=>{
     if(layer.role==='caption') return [layer.text]
     if(layer.role!=='subtitles' || !file) return []
     const timestamp = time-layer.start+(layer.offset || 0)
     return (captions[file.url] || []).filter(cue=>cue.start<=timestamp&&timestamp<cue.end).map(cue=>cue.text)
   })
-  if(!declared.has('caption')&&!declared.has('subtitles')&&active.some(x=>x.layer.role==='voice')) cues.push(scene?.text)
+  if(!declared.has('caption')&&!declared.has('subtitles')&&active.some(x=>x.layer.role==='voice'))
+    cues.push(scene?.narration || scene?.text)
   return <div className="timeline-monitor" style={{aspectRatio:(settings.format || '9:16').replace(':',' / ')}}>
     {visuals.map(({file,layer,i})=>file.type==='video'?
       <TimedMedia key={i+file.url} file={file} layer={layer} time={time} playing={playing}/>:
-      <img key={i+file.url} src={file.url} alt="" className={layer.role==='graphic'?'graphic':''}/>)}
-    {!!titles.filter(Boolean).length&&<div className="timeline-title">{titles.filter(Boolean).join('\n')}</div>}
+      <img key={i+file.url} src={file.url} alt="" className={layer.role==='graphic'?'graphic':''}
+        style={layerPose(layer,time,layer.end)}/>)}
+    {titles.map(({layer,i})=><div key={i} className="timeline-title"
+      style={layerPose(layer,time,layer.end)}>{layer.text}</div>)}
     {settings.subtitles!==false&&cues.filter(Boolean).length>0&&<div className="timeline-captions"
       data-position={settings.captionStyle?.position || 'bottom'}
       style={{color:settings.captionStyle?.color,fontFamily:settings.captionStyle?.font}}>

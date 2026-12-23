@@ -1,4 +1,5 @@
 import React, {lazy,Suspense,useEffect,useState} from 'react'
+import {LayerMotion} from './SceneVisualFields'
 
 const TimelineEditor = lazy(()=>import('./TimelineEditor'))
 
@@ -34,12 +35,12 @@ function NumberField({label, value, onChange, min = 0, max = 600, step = 0.1, op
     }}/></label>
 }
 
-export default function ReelFields({value = {}, change, disabled, sources = [], board = [], boardUrl}) {
+export default function ReelFields({value = {}, change, disabled, sources = [], board = [], boardUrl,
+                                    sceneActions, mediaVersions = [], historyStore}) {
   const [discovered,setDiscovered] = useState(null)
   const update = (key, next) => change({...value, [key]: next})
   const layers = value.placements || []
   const style = value.captionStyle || {}
-  const edit = (index, fields) => update('placements', layers.map((layer, i) => i === index ? {...layer, ...fields} : layer))
   const editStyle = (key, next) => update('captionStyle', {...style, [key]: next})
   useEffect(()=>{
     if(!boardUrl) return
@@ -50,17 +51,22 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
     return ()=>abort.abort()
   },[boardUrl])
   const received = boardUrl===discovered?.url ? discovered?.scenes || [] : []
-  const scenes = board.length ? board.map((scene,i)=>{
+  const scenes = (board.length ? board.map((scene,i)=>{
     const runtime = scene.id ? received.find(item=>item.id===scene.id) : received[i]
     return {...runtime,...scene}
-  }) : received
-  function layerInspector(index, layer, removed) {
+  }) : received).map(scene=>{
+    const version = mediaVersions.findLast(item=>item.scene.id===scene.id &&
+      item.scene.variation===(scene.variation || 0))
+    return version ? {...scene,visualAsset:version.scene.visualAsset,motionAsset:version.scene.motionAsset} : scene
+  })
+  function layerInspector(index, layer, removed, apply=next=>update('placements',next)) {
+    const edit = (_,fields)=>apply(layers.map((current,i)=>i===index?{...current,...fields}:current))
     const type = roles[layer.role][1]
     const candidates = sources.filter(source => source.types.includes(type))
     const assets = candidates.find(source=>source.id===layer.source)?.files?.filter(file=>file.type===type) || []
     return <>
       <div className="two">
-        <NumberField label="Scena" value={layer.scene} min={1} max={60} step={1} onChange={scene => edit(index, {scene})}/>
+        {!removed&&<NumberField label="Scena" value={layer.scene} min={1} max={60} step={1} onChange={scene => edit(index, {scene})}/>}
         <Select label="Warstwa" options={Object.fromEntries(Object.entries(roles).map(([k, [title]]) => [k, title]))}
           value={layer.role} onChange={role => edit(index, {role, source:'', filename:'', text:'', offset:0, fadeIn:0, fadeOut:0})}/>
       </div>
@@ -87,8 +93,19 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
       </div>
       <label className="reel-check"><input type="checkbox" checked={!!layer.muted}
         onChange={event=>edit(index,{muted:event.target.checked})}/> Wycisz warstwę</label>
+      {['image','video','graphic','text'].includes(layer.role)&&<details>
+        <summary>Położenie i animacja klipu</summary>
+        <div className="two">{[['x','X (%)',0,-100,100,1],['y','Y (%)',0,-100,100,1],
+          ['scale','Skala (%)',1,25,300,100],['rotation','Obrót (°)',0,-360,360,1],
+          ['opacity','Krycie (%)',1,0,100,100]].map(([key,title,initial,min,max,factor])=>
+          <NumberField key={key} label={title} min={min} max={max} step="any"
+            value={(layer.transform?.[key] ?? initial)*factor}
+            onChange={number=>edit(index,{transform:{...layer.transform,[key]:number/factor}})}/>)}</div>
+        {layer.transform&&<button type="button" className="quiet" onClick={()=>edit(index,{transform:null})}>Przywróć położenie</button>}
+        <LayerMotion label="Klatki kluczowe klipu" motion={layer.motion} update={motion=>edit(index,{motion})}/>
+      </details>}
       <button type="button" className="quiet danger" onClick={()=>{
-        update('placements',layers.filter((_,i)=>i!==index))
+        apply(layers.filter((_,i)=>i!==index))
         removed?.()
       }}>Usuń warstwę</button>
     </>
@@ -130,7 +147,10 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
     <p className="subtle">Podłącz oś czasu Storyboardu i porty mediów. Przypisz każdy plik do sceny.</p>
     <Suspense fallback={<p className="subtle">Wczytywanie osi czasu…</p>}>
       <TimelineEditor settings={value} board={scenes} sources={sources} disabled={disabled}
-        onChange={next=>update('placements',next)} renderInspector={layerInspector}/>
+        onChange={next=>update('placements',next)} renderInspector={layerInspector}
+        sceneActions={sceneActions&&{...sceneActions,
+          change:(index,scene,placements)=>sceneActions.change(index,scene,placements,scenes)}}
+        historyStore={historyStore}/>
     </Suspense>
     <details>
       <summary>Parametry warstw</summary>

@@ -68,3 +68,5 @@ Natywny render zweryfikowano po tymczasowej instalacji Remotion i CLI 4.0.550 w 
 Timeline Editor 1.0 w Produkcji rolki. Edycja sześciu ścieżek korzysta z istniejących warstw Reel. Klipy można przeciągać, przycinać, dzielić, porządkować i wyciszać. Podgląd synchronizuje dostępne źródła z głowicą, a pełne efekty i miks są dostępne po renderze.
 
 Próbka HyperFrames z obrazem, wideo, grafiką, napisami i dźwiękiem zachowała 66 klatek w 2,75 s (H.264/AAC, 360 × 640, 24 FPS). Zweryfikowano zmianę czasu SRT i użycie cache drugiej sceny po edycji pierwszej.
+
+Scene Editor 1.0 synchronizuje storyboard, klipy i historię sesji. Obsługuje podgląd, transformacje i klatki kluczowe warstw, lokalną regenerację oraz render jednej sceny. Próbka HyperFrames zachowała 30 klatek w 1,25 s. Sprawdzono ruch na klatkach, czas napisu i trafienie w cache. Regenerację sprawdzono na mocku ComfyUI.

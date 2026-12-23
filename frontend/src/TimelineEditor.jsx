@@ -1,6 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react'
 import TimelinePreview from './TimelinePreview'
-import {layerAsset,layerEnd,moveLayer,splitLayer,storyboardMedia} from './timeline.mjs'
+import SceneEditor from './SceneEditor'
+import {layerAsset,layerEnd,moveLayer,restoreSceneLayers,splitLayer,storyboardMedia} from './timeline.mjs'
 
 const tracks = [
   ['Obraz i wideo',['image','video']],
@@ -14,10 +15,12 @@ const timecode = time => {
     (ms%60000/1000).toFixed(3).padStart(6,'0')
 }
 
-export default function TimelineEditor({settings,board,sources,onChange,renderInspector,disabled}) {
+export default function TimelineEditor({settings,board,sources,onChange,renderInspector,disabled,sceneActions,historyStore}) {
   const dialog = useRef(null)
   const drag = useRef(null)
   const clock = useRef(0)
+  const fallbackHistory = useRef(new Map())
+  const [,refreshHistory] = useState(0)
   const [open,setOpen] = useState(false)
   const [sceneNumber,setScene] = useState(1)
   const [selected,setSelected] = useState(null)
@@ -27,6 +30,28 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
   const [zoom,setZoom] = useState(1)
   const placements = settings.placements || []
   const scene = board[sceneNumber-1]
+  const store = historyStore || fallbackHistory.current
+  const historyKey = (sceneActions?.id || '')+':'+(scene?.id || sceneNumber)
+  const history = store.get(historyKey) || {past:[],future:[]}
+  const snapshot = ()=>({scene,time:Date.now(),layers:placements.filter(layer=>layer.scene===sceneNumber)})
+  const updateHistory = (past,future)=>{
+    store.set(historyKey,{past:past.slice(-30),future})
+    refreshHistory(value=>value+1)
+  }
+  const remember = ()=>updateHistory([...history.past,snapshot()],[])
+  const updateLayers = next=>{remember();onChange(next)}
+  function updateScene(next) {
+    const limit = sceneTime(next)
+    if(placements.some(layer=>layer.scene===sceneNumber && (layer.start>=limit || layer.end>limit+1e-8)))
+      throw new Error('Najpierw przytnij klipy wykraczające poza nowy czas sceny.')
+    remember()
+    sceneActions.change(sceneNumber,next)
+  }
+  function versionFrom(entry,past,future) {
+    setSelected(null); setPlaying(false); seek(0)
+    updateHistory(past,future)
+    sceneActions.change(sceneNumber,entry.scene,restoreSceneLayers(placements,sceneNumber,entry.layers))
+  }
   const fps = settings.fps || 30
   const frame = 1/fps
   const sceneTime = item=>Math.ceil((Number(item.duration)||.5)*fps-1e-8)/fps
@@ -66,14 +91,15 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
   }
   function add(role) {
     setSelected(placements.length)
-    onChange([...placements,{role,scene:sceneNumber,start:Math.min(Math.floor(time*fps)/fps,duration-frame)}])
+    if(placements.length>=120) return
+    updateLayers([...placements,{role,scene:sceneNumber,start:Math.max(0,Math.min(Math.floor(time*fps)/fps,duration-frame))}])
   }
   function orderBy(step) {
     const other = group[order+step].index
     const next = [...placements]
     next[other] = placements[selected]
     next[selected] = placements[other]
-    onChange(next)
+    updateLayers(next)
     setSelected(other)
   }
   function begin(event,index,layer,mode) {
@@ -94,7 +120,7 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
   }
   function finish(commit) {
     const action = drag.current
-    if(commit && action?.next&&!disabled) onChange(placements.map((layer,i)=>i===action.index?action.next:layer))
+    if(commit && action?.next&&!disabled) updateLayers(placements.map((layer,i)=>i===action.index?action.next:layer))
     drag.current = null
     setDraft(null)
   }
@@ -127,7 +153,14 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
             <p className="subtle">Podgląd źródeł i napisów. Efekty renderera są widoczne w gotowym klipie.</p>
           </div>
           <section aria-label="Ustawienia klipu" className="timeline-inspector">
-            {selectedLayer ? renderInspector(selected,selectedLayer,()=>setSelected(null)) : <p className="subtle">Wybierz klip, aby edytować jego źródło i czasy.</p>}
+            {scene&&sceneActions&&<SceneEditor key={historyKey} scene={scene} sources={sources} change={updateScene}
+              add={add} history={history} disabled={disabled}
+              actions={{...sceneActions,render:sceneActions.render&&(()=>sceneActions.render(sceneNumber,scene)),
+                regenerate:sceneActions.regenerate?.(scene)}}
+              undo={()=>versionFrom(history.past.at(-1),history.past.slice(0,-1),[snapshot(),...history.future])}
+              redo={()=>versionFrom(history.future[0],[...history.past,snapshot()],history.future.slice(1))}
+              restore={index=>versionFrom(history.past[index],[...history.past,snapshot()],[])}/>}
+            {selectedLayer ? renderInspector(selected,selectedLayer,()=>setSelected(null),updateLayers) : <p className="subtle">Wybierz klip, aby edytować jego źródło i czasy.</p>}
           </section>
         </div>
         <div className="timeline-toolbar">
@@ -140,13 +173,13 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
             {[.5,1,2,4,8].map(n=><option value={n} key={n}>{n}×</option>)}
           </select></label>
           <button type="button" className="secondary" disabled={!split||placements.length>=120||disabled}
-            onClick={()=>onChange([...placements.slice(0,selected),...split,...placements.slice(selected+1)])}>Podziel przy głowicy</button>
+            onClick={()=>updateLayers([...placements.slice(0,selected),...split,...placements.slice(selected+1)])}>Podziel przy głowicy</button>
           <button type="button" className="secondary" disabled={!selectedLayer||order<1||disabled} onClick={()=>orderBy(-1)}>Wcześniejsza warstwa</button>
           <button type="button" className="secondary" disabled={!selectedLayer||order>=group.length-1||disabled} onClick={()=>orderBy(1)}>Późniejsza warstwa</button>
           {!!inherited.length&&<button type="button" className="secondary"
             disabled={placements.length+inherited.length>120||disabled} onClick={()=>{
               setSelected(placements.length)
-              onChange([...placements,...inherited.map(file=>({role:file.type,scene:sceneNumber,start:0,source:file.node,
+              updateLayers([...placements,...inherited.map(file=>({role:file.type,scene:sceneNumber,start:0,source:file.node,
                 filename:file.filename}))])
             }}>Udostępnij tło do edycji</button>}
         </div>

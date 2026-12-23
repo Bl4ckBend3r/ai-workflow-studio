@@ -130,6 +130,12 @@ W bloku **Produkcja rolki** kliknij **Otwórz oś czasu**. Wybierz scenę i doda
 
 Podgląd odtwarza dostępne źródła i napisy w czasie ustawionym głowicą. Efekty szablonu, przejścia i końcowy miks są widoczne w wyrenderowanym klipie. Edycja zapisuje istniejące warstwy Reel. Zmiana wizualna odświeża cache tylko zmienionej sceny.
 
+### Edytor sceny
+
+Panel **Edytor sceny** na osi czasu zapisuje zmiany w Storyboardzie. Ustaw prompt i przypisane media, czas, tekst dla głosu systemowego, szablon, renderer i przejście. Pliki narracji oraz napisy edytujesz na ich ścieżkach. W ustawieniach klipu możesz dodać przesunięcie, skalę, obrót, krycie i klatki kluczowe. Te efekty obsługują HyperFrames i Remotion. FFmpeg pozostaje uproszczonym rendererem.
+
+**Renderuj scenę** tworzy MP4 tylko dla wybranej sceny. Może użyć plików z ukończonego wykonania lub zaimportowanych mediów w nowym projekcie. **Regeneruj media sceny** wymaga wcześniejszego wykonania Generatora scen i potwierdzenia uruchomienia lokalnego ComfyUI. Pozostałe pliki są zachowane. Cofanie, ponawianie i przywracanie do 30 wersji sceny działa w bieżącej sesji edytora. Zapis projektu zachowuje bieżącą wersję.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

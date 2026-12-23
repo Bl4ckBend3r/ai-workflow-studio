@@ -16,13 +16,17 @@ class Bar(BaseModel):
     value: float = Field(ge=0,le=100,allow_inf_nan=False)
 
 
-class Keyframe(BaseModel):
+class Transform(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    at: float = Field(ge=0, le=1)
     x: float = Field(default=0, ge=-100, le=100)
     y: float = Field(default=0, ge=-100, le=100)
     scale: float = Field(default=1, ge=.25, le=3)
+    rotation: float = Field(default=0, ge=-360, le=360)
     opacity: float = Field(default=1, ge=0, le=1)
+
+
+class Keyframe(Transform):
+    at: float = Field(ge=0, le=1)
 
 
 class Motion(BaseModel):

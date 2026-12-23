@@ -17,6 +17,8 @@ class Scene(BaseModel):
     visualPrompt: str = Field(default="", max_length=3000)
     motionPrompt: str = Field(default="", max_length=1500)
     mediaSource: str | None = Field(default=None, pattern=SCENE_ID)
+    narration: str = Field(default="", max_length=500)
+    variation: int = Field(default=0, ge=0, le=1000000)
     visual: Options | None = None
 
 
@@ -73,6 +75,10 @@ def build(board, text):
             entry["motionPrompt"] = scene.motionPrompt.strip()
         if scene.mediaSource:
             entry["mediaSource"] = scene.mediaSource
+        if scene.narration.strip():
+            entry["narration"] = scene.narration.strip()
+        if scene.variation:
+            entry["variation"] = scene.variation
         if scene.visual is not None:
             entry["visual"] = scene.visual.model_dump(exclude_none=True,exclude_defaults=True)
         listed.append(entry)

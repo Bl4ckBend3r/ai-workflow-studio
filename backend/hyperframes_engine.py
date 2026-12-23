@@ -51,7 +51,7 @@ def counter_markup(counter):
 # The render clock drives every layer. It can seek backwards or render frames out of order.
 SCRIPT = """
 const tracks = [...document.querySelectorAll('[data-motion]')];
-const frame = (at, x=0, y=0, scale=1, opacity=1)=>({at,x,y,scale,opacity});
+const frame = (at, x=0, y=0, scale=1, opacity=1)=>({at,x,y,scale,opacity,rotation:0});
 const cameraFrames = {
   static:[frame(0),frame(1)], pan:[frame(0,-6,0,1.16),frame(1,6,0,1.16)],
   zoom:[frame(0),frame(1,0,0,1.22)],
@@ -81,7 +81,8 @@ function seekLayers(t){
     const depth=parallax*(el.hasAttribute('data-foreground') ? 1 : -.45);
     const shift=name==='media' ? depth*(progress-.5)*18 : 0;
     const scale=mix('scale')+(name==='media' ? Math.abs(depth)*.2 : 0);
-    el.style.transform='translate('+(mix('x')+shift)+'%,'+mix('y')+'%) scale('+scale+')';
+    const rotation=mix('rotation');
+    el.style.transform='translate('+(mix('x')+shift)+'%,'+mix('y')+'%) scale('+scale+') rotate('+rotation+'deg)';
     el.style.opacity=phase<begin?0:clamp(mix('opacity'));
     const intro=clamp(ease(clamp(progress/.5),curve));
     el.style.setProperty('--intro',intro);
@@ -104,3 +105,31 @@ function seekLayers(t){
 def timeline(visual):
     # Motion contains only finite numbers and validated layer/easing names.
     return f'const layerMotion={json.dumps(visual["motion"])}, parallax={visual["treatment"]["parallax"]};\n{SCRIPT}'
+
+
+def placement_timeline(placements):
+    return f"const positions={json.dumps(placements)};\n" + """
+function seekPlacements(time) {
+  for (const element of nodes) {
+    if (element.dataset.placement === undefined) continue;
+    const {transform, motion} = positions[+element.dataset.placement];
+    const phase = clamp((time - +element.dataset.on) / (+element.dataset.off - +element.dataset.on));
+    const start = motion.start ?? 0, end = motion.end ?? 1;
+    const progress = clamp((phase-start)/(end-start));
+    const keys = motion.keyframes || [];
+    const index = keys.findIndex(key => key.at >= progress);
+    const right = keys[index < 0 ? keys.length-1 : index];
+    const left = keys[index < 0 ? keys.length-1 : Math.max(0,index-1)];
+    const value = (key, fallback) => {
+      if (!left) return fallback;
+      if (left === right) return left[key];
+      const step = ease((progress-left.at)/(right.at-left.at),motion.easing || 'linear');
+      return left[key]+(right[key]-left[key])*step;
+    };
+    element.style.translate = ((transform.x ?? 0)+value('x',0))+'% '+((transform.y ?? 0)+value('y',0))+'%';
+    element.style.rotate = ((transform.rotation ?? 0)+value('rotation',0))+'deg';
+    element.style.scale = (transform.scale ?? 1)*value('scale',1);
+    element.style.filter = 'opacity('+clamp((transform.opacity ?? 1)*value('opacity',1))+')';
+  }
+}
+"""

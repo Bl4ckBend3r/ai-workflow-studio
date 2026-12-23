@@ -73,6 +73,14 @@ class Decision(BaseModel):
 
 class RegenerateScenes(BaseModel):
     scenes: list[str] = Field(min_length=1, max_length=storyboard.MAX_SCENES)
+    edited: storyboard.Scene | None = None
+
+
+class SceneRender(BaseModel):
+    index: int = Field(ge=1, le=storyboard.MAX_SCENES)
+    scene: storyboard.Scene
+    settings: reel.Settings
+    mediaRun: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 def init_db():
@@ -639,6 +647,12 @@ def generate_scenes(run, nid, data, received):
     if len(boards)!=1:
         raise ValueError("Generator scen wymaga jednego pliku storyboardu JSON")
     board = scene_generator.load(DATA, boards[0])
+    if source and source.get("edited"):
+        edited = source["edited"]
+        for i, entry in enumerate(board["scenes"]):
+            if entry["id"] in selected:
+                scene = dict(edited,id=entry["id"],variation=entry.get("variation",0))
+                board["scenes"][i] = scene
 
     def notify(entry, phase, **details):
         state = dict(id=entry["id"], index=entry["index"], phase=phase,
@@ -683,7 +697,7 @@ def advance(run_id: str):
                 run["steps"][nid] = {"state":"running"}
                 run["status"] = "running"
                 checkpoint(run)
-            previous = "" if kind in {"scene_generator","text_to_video"} else input_text(run, nid)
+            previous = "" if run.get("sceneSource") or kind in {"scene_generator","text_to_video"} else input_text(run, nid)
             received = collect(run, nid) if run["mode"]=="execute" and not run.get("sceneSource") else []
             extra, forwarded = [], []
             parents = [run["steps"][e["source"]] for e in workflow["edges"]
@@ -838,7 +852,14 @@ def advance(run_id: str):
                 folder = DATA / "runs" / run_id / nid
                 folder.mkdir(parents=True, exist_ok=True)
                 settings = reel.Settings.model_validate(data.get("reel", {}))
-                metadata, extra = reel.render(settings, received, DATA, folder)
+                source = run.get("sceneSource")
+                if source and source.get("render"):
+                    selection = SceneRender.model_validate(source["render"])
+                    received = scene_render_inputs(source["run"], nid, selection.mediaRun)
+                    metadata, extra = reel.render(selection.settings,received,DATA,folder,
+                                                  selected=(selection.index,selection.scene))
+                else:
+                    metadata, extra = reel.render(settings, received, DATA, folder)
                 fallback_count = metadata.get("rendererFallbacks", 0)
                 fallback = f" · zastąpiono renderer w {fallback_count} scenach" if fallback_count else ""
                 engines = metadata.get("sceneRenderers", [])
@@ -914,9 +935,53 @@ def regenerate_scenes(run_id: str, node_id: str, request: RegenerateScenes):
         if len(ids)!=len(request.scenes) or any(
                 sid not in step["scenes"] or step["scenes"][sid]["manual"] for sid in ids):
             raise HTTPException(422,"Wybierz unikalne sceny wygenerowane przez ComfyUI")
+        if request.edited and (len(ids)!=1 or request.edited.mediaSource or
+                               request.edited.id and request.edited.id not in ids):
+            raise HTTPException(422,"Edycja regeneracji dotyczy jednej sceny generowanej")
         run = dict(id=uuid.uuid4().hex, mode="execute", status="queued", workflow=source["workflow"],
                    order=[node_id], position=0, allow_external_ai=False, steps={}, started=time.time(),
-                   sceneSource=dict(run=run_id, scenes=request.scenes))
+                   sceneSource=dict(run=run_id, scenes=request.scenes,
+                                    edited=request.edited.model_dump() if request.edited else None))
+        return enqueue_run(run)
+
+
+def scene_render_inputs(run_id, node_id, media_run):
+    with LOCK:
+        original = RUNS[run_id]
+        inputs = collect(original,node_id)
+        if not media_run:
+            return inputs
+        latest = RUNS.get(media_run)
+        if not latest or latest["status"]!="done" or not latest.get("sceneSource") or len(latest["order"])!=1:
+            raise ValueError("Brak ukończonej regeneracji scen")
+        generator = latest["order"][0]
+        if not any(item["node"]==generator and item["filename"] in ("storyboard.json","timeline.json") for _,item in inputs):
+            raise ValueError("Regeneracja nie należy do storyboardu tej rolki")
+        records = artifacts.of_step(DATA,media_run,generator,latest["steps"][generator])
+        inputs = [(port,item) for port,item in inputs if item["node"]!=generator]
+        known = {(item["node"],item["id"]) for _,item in inputs}
+        return inputs + [(item["type"],item) for item in records
+                         if item["type"] in ("json","timeline","image","video") and (item["node"],item["id"]) not in known]
+
+
+@app.post("/api/runs/{run_id}/scenes/{node_id}/render",status_code=202)
+def render_scene(run_id: str, node_id: str, request: SceneRender):
+    with LOCK:
+        source = RUNS.get(run_id)
+        if not source or not any(node["id"]==node_id and node["data"]["kind"]=="reel"
+                                 for node in source["workflow"]["nodes"]):
+            raise HTTPException(404,"Brak bloku Produkcja rolki w wykonaniu źródłowym")
+        if source["status"] not in ("done","failed") or source["mode"]!="execute" or source.get("sceneSource"):
+            raise HTTPException(409,"Zakończ lokalne wykonanie źródłowe")
+        try:
+            received = scene_render_inputs(run_id,node_id,request.mediaRun)
+        except (KeyError,ValueError) as exc:
+            raise HTTPException(409,"Brak przygotowanych wejść sceny") from exc
+        if not any(item["filename"] in ("timeline.json","storyboard.json") for _,item in received):
+            raise HTTPException(409,"Brak storyboardu w wykonaniu źródłowym")
+        run = dict(id=uuid.uuid4().hex,mode="execute",status="queued",workflow=source["workflow"],
+                   order=[node_id],position=0,allow_external_ai=False,steps={},started=time.time(),
+                   sceneSource=dict(run=run_id,render=request.model_dump()))
         return enqueue_run(run)
 
 @app.get("/api/runs/{run_id}")

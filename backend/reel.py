@@ -38,6 +38,8 @@ class Placement(BaseModel):
     fadeOut: SECONDS = 0
     muted: bool = False
     filename: str = Field(default="", pattern=r"^[a-zA-Z0-9_.-]{0,160}$")
+    transform: visual_engine.Transform | None = None
+    motion: visual_engine.Motion | None = None
 
     @model_validator(mode="after")
     def valid_bounds(self):
@@ -141,6 +143,9 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
         if placement.muted:
             continue
         layer = placement.model_dump(exclude={"scene", "source", "muted", "filename"})
+        for field in ("transform","motion"):
+            if layer[field] is None:
+                del layer[field]
         if placement.role in {"text", "caption"}:
             if placement.source or not placement.text.strip():
                 raise ValueError("Warstwa tekstu wymaga treści")
@@ -176,6 +181,11 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
     for i, entry in enumerate(board_entries, 1):
         if declared[i] & {"image","video"}:
             continue
+        if entry.get("mediaSource") and not entry.get("visualAsset"):
+            matches = [item for (node,_),item in visuals.items() if node==entry["mediaSource"]]
+            if len(matches)==1:
+                item = matches[0]
+                entry = dict(entry,visualAsset=dict(node=item["node"],id=item["id"]))
         for field in ("visualAsset","motionAsset"):
             ref = entry.get(field)
             if ref is None:
@@ -194,7 +204,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
     if settings.voice != "none":
         missing = [i for i in range(1, len(scenes)+1) if "voice" not in declared[i]]
         if missing:
-            speeches = narration.synthesize(folder, [scenes[i-1].text for i in missing], settings.voice)
+            speeches = narration.synthesize(folder, [scenes[i-1].narration or scenes[i-1].text for i in missing], settings.voice)
             for i, path in zip(missing, speeches):
                 assigned[i].append(dict(role="voice", start=0, end=None, offset=0, gain=1,
                                         fadeIn=0, fadeOut=0, path=path, length=length_of(probe(path, ffprobe), "audio")))
@@ -250,7 +260,8 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
         if settings.subtitles and not explicit_captions:
             spoken = [layer for layer in final_layers if layer["role"] == "voice"]
             if spoken:
-                captions = [dict(start=min(x["start"] for x in spoken), end=max(x["end"] for x in spoken), text=scene.text)]
+                captions = [dict(start=min(x["start"] for x in spoken), end=max(x["end"] for x in spoken),
+                                 text=scene.narration or scene.text)]
             elif words:
                 captions = [dict(start=min(w["start"] for w in words), end=max(w["end"] for w in words),
                                  text=" ".join(w["text"] for w in words))]
@@ -503,7 +514,7 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
     return dict(encoder="libx264", encoderFallback=True)
 
 
-def render(settings, received, root, folder):
+def render(settings, received, root, folder, *, selected=None):
     inputs = [(t,item) for t,item in received if t in ("timeline","json")]
     boards = [item for _,item in inputs if item["filename"]=="storyboard.json"]
     clocks = [item for t,item in inputs if t=="timeline" and item["type"]=="timeline"]
@@ -519,6 +530,26 @@ def render(settings, received, root, folder):
         raise ValueError("Podłącz tylko jedną oś czasu")
     board = read_json(boardpath)
     scenes = timeline(board, read_json(local_asset(root,clocks[0])) if clocks else None)
+    if selected:
+        index, edited = selected
+        if not 1 <= index <= len(scenes):
+            raise ValueError("Wybranej sceny nie ma w storyboardzie wykonania")
+        previous = board["scenes"][index-1]
+        if edited.id and edited.id != previous["id"]:
+            raise ValueError("Kolejność storyboardu jest inna niż w wykonaniu źródłowym")
+        entry = dict(storyboard.build([edited.model_copy(update={"id":previous["id"]})],"")[0]["scenes"][0])
+        entry.update({key:previous[key] for key in ("visualAsset","motionAsset") if key in previous})
+        if edited.mediaSource and edited.mediaSource != previous.get("mediaSource"):
+            matches = [item for _,item in received if item["node"]==edited.mediaSource and item["type"] in ("image","video")]
+            if len(matches) != 1:
+                raise ValueError("Wybrane media sceny nie są dostępne w wykonaniu źródłowym")
+            item = matches[0]
+            entry.pop("motionAsset",None)
+            entry["visualAsset"] = dict(node=item["node"],id=item["id"])
+        board = dict(board, scenes=[entry])
+        scenes = storyboard.scenes_of([entry])
+        settings = settings.model_copy(update={"placements":[placement.model_copy(update={"scene":1})
+            for placement in settings.placements if placement.scene==index]})
     tools = {name:resolve_tool(name) for name in ("ffmpeg","ffprobe","hyperframes")}
     if not tools["ffmpeg"] or not tools["ffprobe"]:
         raise ValueError("Produkcja rolki wymaga FFmpeg i FFprobe")

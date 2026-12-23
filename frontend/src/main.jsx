@@ -7,7 +7,6 @@ import './styles.css';
 import portSpec from '../../backend/ports.json';
 import {portRules} from './ports.js';
 
-import ReelFields from './ReelFields.jsx';
 import {ComfyStatus} from './ComfyStatus.jsx';
 import ComfyFields from './ComfyFields.jsx';
 import ModelsPanel from './ModelsPanel.jsx';
@@ -15,6 +14,7 @@ import SceneProgress from './SceneProgress.jsx';
 import VideoFields from './ImageVideoFields.jsx';
 
 const SceneVisualFields=React.lazy(()=>import('./SceneVisualFields.jsx'));
+const ReelFields=React.lazy(()=>import('./ReelFields.jsx'));
 const ports=portRules(portSpec);
 const portInfo=t=>portSpec.types[t]||{label:'Dowolny',color:'#8793aa'};
 
@@ -296,6 +296,8 @@ function App(){
  const [nodes,setNodes,onNodesChange]=useNodesState(initial),[edges,setEdges,onEdgesChange]=useEdgesState(()=>normalize({nodes:initial,edges:initialEdges}).edges);
  const [name,setName]=useState('Moja pierwsza rolka'),[savedId,setSavedId]=useState(null),[selected,setSelected]=useState('brief'),[saved,setSaved]=useState([]),[tools,setTools]=useState([]),[view,setView]=useState(localStorage.startPage||'editor'),[run,setRun]=useState(null),[runId,setRunId]=useState(null),[notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[allowAI,setAllowAI]=useState(false),[drawer,setDrawer]=useState(true),[showExecute,setShowExecute]=useState(false);
  const [runs,setRuns]=useState([])
+ const [mediaVersions,setMediaVersions]=useState([])
+ const sceneHistory=useRef(new Map())
  const fileRef=useRef(null);const selectedNode=nodes.find(x=>x.id===selected);const active=runId&&(!run||['queued','running','waiting'].includes(run.status));
  const workflow=useCallback(()=>({name:name.trim()||'Bez nazwy',nodes:nodes.map(({id,type,position,data})=>({id,type,position,data:{...data,status:undefined}})),edges:edges.map(({id,source,target,sourceHandle,targetHandle})=>({id,source,target,...(sourceHandle&&{sourceHandle}),...(targetHandle&&{targetHandle})}))}),[name,nodes,edges]);
  const refresh=async()=>{try{const [w,t]=await Promise.all([api('/api/workflows'),api('/api/tools')]);setRuns(await api("/api/runs"));setSaved(w);setTools(t);}catch(e){setError('Backend niedostępny: '+e.message);}};
@@ -340,19 +342,98 @@ function App(){
   }
  }
  const reelSources=nodes.filter(n=>upstream.has(n.id))
- const reelBoard=reelSources.find(n=>n.data.kind==='storyboard')?.data.board || []
+ const reelBoardNode=reelSources.find(n=>n.data.kind==='storyboard')
+ const reelBoard=reelBoardNode?.data.board || []
+ const reelGenerator=reelSources.find(n=>n.data.kind==='scene_generator'&&run?.steps?.[n.id]?.state==='done')
+ const versions=mediaVersions.filter(item=>item.base===run?.id&&item.generator===reelGenerator?.id)
  const reelBoardUrl=[...reelSources].reverse().flatMap(n=>ownFiles(n.id,run?.steps?.[n.id]?.result))
   .find(file=>file.filename==='storyboard.json')?.url
  const reelMedia=reelSources.map(n=>{
   const files=ownFiles(n.id,run?.steps?.[n.id]?.result).filter(file=>!file.metadata?.scenePreview)
+  for(const version of versions) for(const file of version.files){
+   if(file.node===n.id&&!files.some(item=>item.id===file.id)) files.push(file)
+  }
   if(n.data.kind==='media'&&n.data.asset&&!files.length) files.push({
    node:n.id,id:n.data.asset,type:n.data.assetType,filename:n.data.assetName,url:'/api/media/'+n.data.asset,
   })
-  return {id:n.id,label:n.data.label||n.id,types:[...ports.available(nodes,edges,n.id)],files:files.map(file=>{
+  return {id:n.id,kind:n.data.kind,label:n.data.label||n.id,types:[...ports.available(nodes,edges,n.id)],files:files.map(file=>{
    const duration=Number(file.metadata?.format?.duration ?? file.metadata?.duration)
    return {...file,duration:duration>0?duration:undefined}
   })}
  })
+ const usableRun=run?.mode==='execute'&&['done','failed'].includes(run.status)
+ function editReelScene(index,scene,placements,scenes){
+  if(active||!reelBoardNode)return
+  const config=({index,visualAsset,motionAsset,motionFallback,...entry})=>entry
+  setNodes(old=>old.map(node=>{
+   if(node.id===reelBoardNode.id){
+    const board=node.data.board?.length?node.data.board:scenes.map(config)
+    return {...node,data:{...node.data,board:board.map((item,i)=>i===index-1?config(scene):item)}}
+   }
+   if(placements&&node.id===selectedNode.id)
+    return {...node,data:{...node.data,reel:{...node.data.reel,placements}}}
+   return node
+  }))
+ }
+ async function waitForScene(id){
+  for(let i=0;i<1200;i++){
+   const state=await api('/api/runs/'+id)
+   if(state.status==='done')return state
+   if(['failed','cancelled','waiting'].includes(state.status))throw Error(state.error||'Etap nie został ukończony')
+   await new Promise(resolve=>setTimeout(resolve,1000))
+  }
+  throw Error('Przekroczono czas oczekiwania. Sprawdź Historię.')
+ }
+ const mediaVersion=scene=>versions.findLast(item=>item.scene.id===scene.id&&item.scene.variation===(scene.variation||0))
+ const sceneActions=reelBoardNode&&{
+  id:reelBoardNode.id+':'+selectedNode.id,api,change:editReelScene,
+  render:async (index,scene)=>{
+   const settings=selectedNode.data.reel||{}
+   let job
+   if(usableRun){
+    const mediaRun=mediaVersion(scene)?.run
+    job=await api(`/api/runs/${run.id}/scenes/${selectedNode.id}/render`,{
+     method:'POST',body:JSON.stringify({index,scene,settings,mediaRun})
+    })
+   }else{
+    const placements=(settings.placements||[]).filter(layer=>layer.scene===index).map(layer=>({...layer,scene:1}))
+    const ids=new Set([scene.mediaSource,...placements.filter(layer=>!layer.muted).map(layer=>layer.source)].filter(Boolean))
+    const mediaNodes=reelSources.filter(node=>ids.has(node.id)&&node.data.kind==='media'&&node.data.asset)
+    if(mediaNodes.length!==ids.size)throw Error('Najpierw wykonaj workflow, aby przygotować źródła tej sceny.')
+    const board={...reelBoardNode,data:{kind:'storyboard',board:[scene]}}
+    const reel={...selectedNode,data:{kind:'reel',reel:{...settings,placements}}}
+    job=await api('/api/runs',{method:'POST',body:JSON.stringify({
+     mode:'execute',workflow:{name:name.slice(0,86)+' · scena '+index,nodes:[board,...mediaNodes,reel],edges:[
+      {source:board.id,target:reel.id,sourceHandle:'timeline',targetHandle:'timeline'},
+      ...mediaNodes.map(node=>({source:node.id,target:reel.id,sourceHandle:node.data.assetType,targetHandle:node.data.assetType})),
+     ]},
+    })})
+   }
+   const output=await waitForScene(job.id)
+   const video=ownFiles(selectedNode.id,output.steps[selectedNode.id]?.result).find(file=>file.filename==='video.mp4')
+   if(!video)throw Error('Brak klipu sceny w Rezultatach')
+   return video
+  },
+  regenerate:scene=>{
+   const state=run?.steps?.[reelGenerator?.id]?.scenes?.[scene.id]
+   if(!usableRun||!state||state.manual)return undefined
+   return async ()=>{
+    if(!window.confirm('Uruchomić lokalny ComfyUI dla wybranej sceny?'))return scene
+    const source=versions.findLast(item=>item.scene.id===scene.id)?.run||run.id
+    const job=await api(`/api/runs/${source}/scenes/${reelGenerator.id}/regenerate`,{
+     method:'POST',body:JSON.stringify({scenes:[scene.id],edited:scene})
+    })
+    const output=await waitForScene(job.id)
+    const result=output.steps[reelGenerator.id].result
+    const board=await api(result.url)
+    const entry=board.scenes.find(item=>item.id===scene.id)
+    if(!entry)throw Error('Brak zregenerowanej sceny')
+    setMediaVersions(old=>[...old,{base:run.id,generator:reelGenerator.id,run:job.id,scene:entry,
+     files:result.artifacts.filter(item=>['image','video'].includes(item.type))}].slice(-30))
+    return entry
+   }
+  },
+ }
  const textVideoBoard=selectedNode?.data.kind==='text_to_video' && edges.find(e=>
   e.target===selectedNode.id && ports.resolve(nodes,e)?.[1]==='json')
  const connectedBoard=nodes.find(n=>n.id===textVideoBoard?.source&&n.data.kind==='storyboard')?.data.board
@@ -361,8 +442,8 @@ function App(){
  function change(key,value){if(active)return;setNodes(old=>old.map(n=>n.id===selected?{...n,data:{...n.data,[key]:value}}:n));}
  function remove(){if(!selected||active)return;setNodes(old=>old.filter(n=>n.id!==selected));setEdges(old=>old.filter(e=>e.source!==selected&&e.target!==selected));setSelected(null);}
  async function save(){setBusy(true);setError('');try{const result=await api(savedId?`/api/workflows/${savedId}`:'/api/workflows',{method:savedId?'PUT':'POST',body:JSON.stringify(workflow())});setSavedId(result.id);setNotice('Workflow zapisany lokalnie.');await refresh();}catch(e){setError(e.message)}finally{setBusy(false)}}
- function load(item){if(active){setError('Zakończ aktywne wykonanie przed zmianą projektu.');return}const w=normalize(item.workflow);setName(item.name);setSavedId(item.id);setNodes(w.nodes);setEdges(w.edges);setSelected(w.nodes[0]?.id||null);setRun(null);setRunId(null);setView('editor');setNotice('')}
- function newProject(){if(active)return;if(!window.confirm('Utworzyć nowy workflow? Niezapisane zmiany zostaną utracone.'))return;setSavedId(null);setName('Nowy workflow');setNodes([{...initial[0],position:{x:100,y:100},data:{kind:'brief',label:'Brief projektu',text:''}}]);setEdges([]);setSelected('brief');setRun(null);setRunId(null);setView('editor')}
+ function load(item){if(active){setError('Zakończ aktywne wykonanie przed zmianą projektu.');return}sceneHistory.current.clear();const w=normalize(item.workflow);setName(item.name);setSavedId(item.id);setNodes(w.nodes);setEdges(w.edges);setSelected(w.nodes[0]?.id||null);setRun(null);setRunId(null);setView('editor');setNotice('')}
+ function newProject(){if(active)return;if(!window.confirm('Utworzyć nowy workflow? Niezapisane zmiany zostaną utracone.'))return;sceneHistory.current.clear();setSavedId(null);setName('Nowy workflow');setNodes([{...initial[0],position:{x:100,y:100},data:{kind:'brief',label:'Brief projektu',text:''}}]);setEdges([]);setSelected('brief');setRun(null);setRunId(null);setView('editor')}
  async function start(mode){setBusy(true);setError('');setRun(null);setRunId(null);setShowExecute(false);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({workflow:workflow(),mode,allow_external_ai:mode==='execute'&&allowAI})});setRunId(r.id);setDrawer(true);setNotice('');}catch(e){setError(e.message)}finally{setBusy(false)}}
  async function regenerate(sourceId,nodeId,scenes){
   setBusy(true);setError('')
@@ -380,8 +461,9 @@ function App(){
  textMode storyboardInput={!!textVideoBoard} sceneIds={[...new Set(textVideoScenes.map((scene,i)=>scene.id||`scene-${String(i+1).padStart(2,'0')}`))]}/>}{selectedNode.data.kind==='text_to_image'&&<ComfyFields api={api} value={selectedNode.data.comfy} change={v=>change('comfy',v)} disabled={!!active}/>}{selectedNode.data.kind==='transcribe'&&<label>Urządzenie Whisper<select disabled={active}
  value={selectedNode.data.device||'cpu'} onChange={e=>change('device',e.target.value)}>
  <option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU · CUDA</option>
- </select></label>}{selectedNode.data.kind==='reel'&&<ReelFields key={selectedNode.id} value={selectedNode.data.reel}
- change={v=>change('reel',v)} disabled={!!active} sources={reelMedia} board={reelBoard} boardUrl={reelBoardUrl}/>}
+ </select></label>}{selectedNode.data.kind==='reel'&&<React.Suspense fallback={<p className="subtle">Wczytywanie ustawień rolki…</p>}><ReelFields key={selectedNode.id} value={selectedNode.data.reel}
+ change={v=>change('reel',v)} disabled={!!active} sources={reelMedia} board={reelBoard} boardUrl={reelBoardUrl}
+ sceneActions={sceneActions} mediaVersions={versions} historyStore={sceneHistory.current}/></React.Suspense>}
  {selectedNode.data.kind==='scene_generator'&&<>
  <p className="subtle">Podłącz storyboard przez JSON i przypisane media do odpowiednich portów. Do Produkcji rolki podłącz oś czasu oraz obraz lub wideo.</p>
  <label>Wspólny styl<textarea rows={2} maxLength={900} disabled={!!active} value={selectedNode.data.sceneGenerator?.style||''}

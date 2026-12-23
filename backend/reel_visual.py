@@ -112,10 +112,13 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
     if visual:
         bg, accent, ink = CATALOG["palettes"][visual["palette"]]["colors"]
         font = CATALOG["typography"][visual["typography"]]["font"]
-    media_parts, text_parts, react_media, track = [], [], [], 0
+    media_parts, text_parts, react_media, placements, track = [], [], [], [], 0
     for layer in scene["layers"]:
         start, end = layer["start"], layer["end"]
         timing = f'data-on="{start}" data-off="{end}"'
+        if layer.get("transform") or layer.get("motion"):
+            timing += f' data-placement="{len(placements)}"'
+            placements.append(dict(transform=layer.get("transform") or {}, motion=layer.get("motion") or {}))
         graphic = layer.get("graphic")
         if engine2 and layer["role"] in {"image", "video", "text"}:
             motion_kind = "overlay" if graphic else "title" if layer["role"] == "text" else "media"
@@ -203,6 +206,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
       return p;
     }}
     {hyperframes_engine.timeline(visual) if engine2 else ''}
+    {hyperframes_engine.placement_timeline(placements) if placements else ''}
     let time=0;
     function seek(t){{
       time=t;
@@ -237,6 +241,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
         }}
       }});
       {'seekLayers(t);' if engine2 else ''}
+      {'seekPlacements(t);' if placements else ''}
       words.forEach(el=>{{el.style.color=t>=+el.dataset.wordStart&&t<+el.dataset.wordEnd?'var(--accent)':'';}});
       return tl;
     }}

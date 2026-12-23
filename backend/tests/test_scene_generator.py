@@ -78,7 +78,8 @@ class SceneTests(unittest.TestCase):
             self.assertEqual(len(submissions()),2)
             response = client.post(f"/api/runs/{run}/scenes/generate/regenerate",json={"scenes":["manual"]})
             self.assertEqual(response.status_code,422,response.text)
-            response = client.post(f"/api/runs/{run}/scenes/generate/regenerate",json={"scenes":["close"]})
+            response = client.post(f"/api/runs/{run}/scenes/generate/regenerate",json={"scenes":["close"],
+                "edited":{"id":"close","text":"Close","duration":2.25,"visualPrompt":"Edited ending"}})
             self.assertEqual(response.status_code,202,response.text)
             regenerated = wait_for(response.json()["id"])
             self.assertEqual(regenerated["status"],"done",regenerated)
@@ -89,6 +90,7 @@ class SceneTests(unittest.TestCase):
             self.assertEqual(rows["close"]["phase"],"generated")
             self.assertEqual(len(submissions()),3)
             self.assertNotEqual(submissions()[2]["5"]["inputs"]["seed"],first_seeds[1])
+            self.assertEqual(submissions()[2]["2"]["inputs"]["text"],"Edited ending\nInk")
 
     def test_validation_preview_and_per_scene_failure(self):
         wf = graph("model.safetensors")

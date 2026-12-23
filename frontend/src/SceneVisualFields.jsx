@@ -21,10 +21,11 @@ const layers = {media:'Tło',title:'Tytuł',overlay:'Nakładka',chart:'Wykres',c
 const transforms = [
   ['at','Czas (%)',0,100,100,0],['x','Przesunięcie X (%)',-100,100,1,0],
   ['y','Przesunięcie Y (%)',-100,100,1,0],['scale','Skala (%)',25,300,100,1],
+  ['rotation','Obrót (°)',-360,360,1,0],
   ['opacity','Krycie (%)',0,100,100,1],
 ]
 
-function LayerMotion({label, motion, update}) {
+export function LayerMotion({label, motion, update}) {
   const frames = motion?.keyframes || []
   const edit = (field,value) => update({...motion,[field]:value})
   const updateFrame = (index,field,value) => edit('keyframes',

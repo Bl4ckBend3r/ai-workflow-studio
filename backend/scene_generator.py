@@ -51,7 +51,7 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
         check_cancelled()
         sid, index = entry["id"], entry["index"]
         try:
-            variation = previous.get(sid, {}).get("variation", 0)
+            variation = previous.get(sid, entry).get("variation", 0)
             source = entry.get("mediaSource")
             if source or (selected is not None and sid not in selected):
                 if selected is None:

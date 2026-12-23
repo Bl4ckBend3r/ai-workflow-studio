@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {layerEnd,moveLayer,readSrt,splitLayer} from './timeline.mjs'
+import {layerEnd,layerPose,moveLayer,readSrt,restoreSceneLayers,splitLayer} from './timeline.mjs'
 
 test('drag and trim respect scene and source bounds',()=>{
   const layer = {start:1,end:3,offset:1,role:'video'}
@@ -22,4 +22,17 @@ test('split preserves source time and external fades',()=>{
 test('caption preview reads multiline SRT text and timestamps',()=>{
   assert.deepEqual(readSrt('1\r\n00:00:00,250 --> 00:01:00,500\r\nPierwsza\r\nDruga'),
     [{start:.25,end:60.5,text:'Pierwsza\nDruga'}])
+})
+
+test('scene restore replaces local layers and keeps other edits',()=>{
+  const other = {scene:2,role:'caption',text:'Unchanged'}
+  const old = [{scene:1,role:'image',start:0}]
+  assert.deepEqual(restoreSceneLayers([{scene:1,role:'video'},other],1,old),[...old,other])
+})
+
+test('playhead evaluates per-clip position, rotation and opacity',()=>{
+  const layer = {start:1,transform:{rotation:10},motion:{keyframes:[
+    {at:0,rotation:0,opacity:1},{at:1,rotation:90,opacity:.5},
+  ]}}
+  assert.deepEqual(layerPose(layer,2,3),{translate:'0% 0%',scale:1,rotate:'55deg',opacity:.75})
 })
