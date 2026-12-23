@@ -339,6 +339,20 @@ function App(){
    }
   }
  }
+ const reelSources=nodes.filter(n=>upstream.has(n.id))
+ const reelBoard=reelSources.find(n=>n.data.kind==='storyboard')?.data.board || []
+ const reelBoardUrl=[...reelSources].reverse().flatMap(n=>ownFiles(n.id,run?.steps?.[n.id]?.result))
+  .find(file=>file.filename==='storyboard.json')?.url
+ const reelMedia=reelSources.map(n=>{
+  const files=ownFiles(n.id,run?.steps?.[n.id]?.result).filter(file=>!file.metadata?.scenePreview)
+  if(n.data.kind==='media'&&n.data.asset&&!files.length) files.push({
+   node:n.id,id:n.data.asset,type:n.data.assetType,filename:n.data.assetName,url:'/api/media/'+n.data.asset,
+  })
+  return {id:n.id,label:n.data.label||n.id,types:[...ports.available(nodes,edges,n.id)],files:files.map(file=>{
+   const duration=Number(file.metadata?.format?.duration ?? file.metadata?.duration)
+   return {...file,duration:duration>0?duration:undefined}
+  })}
+ })
  const textVideoBoard=selectedNode?.data.kind==='text_to_video' && edges.find(e=>
   e.target===selectedNode.id && ports.resolve(nodes,e)?.[1]==='json')
  const connectedBoard=nodes.find(n=>n.id===textVideoBoard?.source&&n.data.kind==='storyboard')?.data.board
@@ -366,8 +380,8 @@ function App(){
  textMode storyboardInput={!!textVideoBoard} sceneIds={[...new Set(textVideoScenes.map((scene,i)=>scene.id||`scene-${String(i+1).padStart(2,'0')}`))]}/>}{selectedNode.data.kind==='text_to_image'&&<ComfyFields api={api} value={selectedNode.data.comfy} change={v=>change('comfy',v)} disabled={!!active}/>}{selectedNode.data.kind==='transcribe'&&<label>Urządzenie Whisper<select disabled={active}
  value={selectedNode.data.device||'cpu'} onChange={e=>change('device',e.target.value)}>
  <option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU · CUDA</option>
- </select></label>}{selectedNode.data.kind==='reel'&&<ReelFields value={selectedNode.data.reel} change={v=>change('reel',v)} disabled={!!active}
- sources={nodes.filter(n=>n.id!==selectedNode.id&&upstream.has(n.id)).map(n=>({id:n.id,label:n.data.label||n.id,types:[...ports.available(nodes,edges,n.id)]}))}/>}
+ </select></label>}{selectedNode.data.kind==='reel'&&<ReelFields key={selectedNode.id} value={selectedNode.data.reel}
+ change={v=>change('reel',v)} disabled={!!active} sources={reelMedia} board={reelBoard} boardUrl={reelBoardUrl}/>}
  {selectedNode.data.kind==='scene_generator'&&<>
  <p className="subtle">Podłącz storyboard przez JSON i przypisane media do odpowiednich portów. Do Produkcji rolki podłącz oś czasu oraz obraz lub wideo.</p>
  <label>Wspólny styl<textarea rows={2} maxLength={900} disabled={!!active} value={selectedNode.data.sceneGenerator?.style||''}

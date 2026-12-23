@@ -10,6 +10,7 @@ CSS = """
 .hf2[data-mask=diagonal] .media{clip-path:polygon(0 0,100% 0,100% 83%,0 100%)}
 .hf2[data-mask=oval] .media{clip-path:ellipse(47% 42% at 50% 45%)}
 .hf2[data-depth=on] .media[data-foreground]{mask-image:linear-gradient(90deg,transparent 4%,#000 55%)}
+.hf2[data-mask] .media.timeline-graphic{clip-path:none;object-fit:contain;mask-image:none}
 .hf2[data-gradient=none] .overlay{background:none}
 .hf2[data-gradient=shade] .overlay{background:linear-gradient(0deg,#000c,transparent 64%)}
 .hf2[data-gradient=spotlight] .overlay{background:radial-gradient(ellipse at 60% 35%,transparent 25%,#000b 100%)}

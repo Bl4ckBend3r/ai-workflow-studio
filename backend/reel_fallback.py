@@ -18,9 +18,11 @@ def render(scene, folder, ffmpeg, size, fps, preset, subtitles):
             args += ["-loop","1","-framerate",str(fps),"-t",str(layer["end"]-layer["start"])]
         args += ["-i",layer["file"]]
         start, end = layer["start"], layer["end"]
+        fit = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,format=rgba,"
+               f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0" if layer.get("graphic") else
+               f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}")
         filters += [
-            f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1,setpts=PTS-STARTPTS+{start}/TB[media{i}]",
+            f"[{i}:v]{fit},setsar=1,setpts=PTS-STARTPTS+{start}/TB[media{i}]",
             f"[{previous}][media{i}]overlay=eof_action=pass:repeatlast=0:"
             f"enable='gte(t,{start})*lt(t,{end})'[base{i}]",
         ]

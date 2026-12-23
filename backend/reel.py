@@ -19,7 +19,7 @@ from backend.processes import Cancelled, check_cancelled, run_command
 
 SECONDS = Annotated[float, Field(ge=0, le=600, allow_inf_nan=False)]
 TRANSITIONS = {"fade": "fadeblack", "slide": "slideleft", "zoom": "zoomin", "crossfade": "fade"}
-ROLE_TYPES = {"image": "image", "video": "video", "voice": "audio", "music": "audio",
+ROLE_TYPES = {"image": "image", "video": "video", "graphic": "image", "voice": "audio", "music": "audio",
               "effect": "audio", "subtitles": "subtitles", "words": "json"}
 CACHE_LOCKS = [Lock() for _ in range(32)]
 
@@ -27,7 +27,7 @@ CACHE_LOCKS = [Lock() for _ in range(32)]
 class Placement(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scene: int = Field(ge=1, le=60, strict=True)
-    role: Literal["image", "video", "text", "voice", "music", "effect", "subtitles", "words"]
+    role: Literal["image", "video", "graphic", "text", "caption", "voice", "music", "effect", "subtitles", "words"]
     source: str = Field(default="", pattern=r"^[a-zA-Z0-9_-]{0,80}$")
     text: str = Field(default="", max_length=500)
     start: SECONDS = 0
@@ -36,6 +36,8 @@ class Placement(BaseModel):
     gain: float = Field(default=1, ge=0, le=3, allow_inf_nan=False)
     fadeIn: SECONDS = 0
     fadeOut: SECONDS = 0
+    muted: bool = False
+    filename: str = Field(default="", pattern=r"^[a-zA-Z0-9_.-]{0,160}$")
 
     @model_validator(mode="after")
     def valid_bounds(self):
@@ -129,14 +131,17 @@ def local_asset(root, item):
 
 
 def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entries=()):
-    by_source, assigned, descriptors = defaultdict(list), defaultdict(list), {}
+    by_source, assigned, declared, descriptors = defaultdict(list), defaultdict(list), defaultdict(set), {}
     for _, item in inputs:
         by_source[item["node"]].append(item)
     for placement in settings.placements:
         if placement.scene > len(scenes):
             raise ValueError(f"Nie ma sceny {placement.scene}")
-        layer = placement.model_dump(exclude={"scene", "source"})
-        if placement.role == "text":
+        declared[placement.scene].add(placement.role)
+        if placement.muted:
+            continue
+        layer = placement.model_dump(exclude={"scene", "source", "muted", "filename"})
+        if placement.role in {"text", "caption"}:
             if placement.source or not placement.text.strip():
                 raise ValueError("Warstwa tekstu wymaga treści")
         else:
@@ -146,10 +151,17 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 if not group:
                     group = [item for item in by_source[placement.source] if item["type"] == "json"
                              and item["filename"] != "storyboard.json"]
+            if placement.filename:
+                group = [item for item in group if item["filename"] == placement.filename]
+            elif len(group) > 1 and scenes[placement.scene-1].id:
+                scene_id = scenes[placement.scene-1].id
+                group = [item for item in group if item.get("metadata", {}).get("sceneId") == scene_id]
             if len(group) != 1:
                 raise ValueError(f"Scena {placement.scene}: podłącz jeden artefakt typu {placement.role} z bloku {placement.source}")
             layer["path"] = local_asset(root, group[0])
             layer["node"] = placement.source
+            if placement.role == "graphic":
+                layer.update(role="image", graphic=True)
             if placement.role in {"video", "voice", "music", "effect"}:
                 path = layer["path"]
                 if path not in descriptors:
@@ -162,7 +174,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
 
     visuals = {(item["node"], item["id"]): item for _, item in inputs if item["type"] in ("image","video")}
     for i, entry in enumerate(board_entries, 1):
-        if any(layer["role"] in ("image","video") for layer in assigned[i]):
+        if declared[i] & {"image","video"}:
             continue
         for field in ("visualAsset","motionAsset"):
             ref = entry.get(field)
@@ -180,7 +192,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             assigned[i].append(layer)
 
     if settings.voice != "none":
-        missing = [i for i in range(1, len(scenes)+1) if not any(x["role"]=="voice" for x in assigned[i])]
+        missing = [i for i in range(1, len(scenes)+1) if "voice" not in declared[i]]
         if missing:
             speeches = narration.synthesize(folder, [scenes[i-1].text for i in missing], settings.voice)
             for i, path in zip(missing, speeches):
@@ -203,7 +215,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             raise ValueError(f"Scena {i}: narracja może wydłużyć scenę najwyżej do 90 s")
         captions, words = [], []
         final_layers = []
-        explicit_captions = any(x["role"]=="subtitles" for x in layers)
+        explicit_captions = bool(declared[i] & {"subtitles","caption"})
         for layer in layers:
             start, end = layer["start"], layer["end"]
             natural = layer.get("length")
@@ -220,7 +232,9 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             layer["end"] = end
             if layer["role"] == "voice":
                 layer["gain"] *= settings.voiceGain
-            if layer["role"] == "subtitles":
+            if layer["role"] == "caption":
+                captions.append(dict(start=start, end=end, text=layer["text"]))
+            elif layer["role"] == "subtitles":
                 if layer["path"].stat().st_size > 2_000_000:
                     raise ValueError("Plik SRT przekracza 2 MB")
                 cues = reel_audio.parse_srt(layer["path"].read_text(encoding="utf-8-sig"))
@@ -231,7 +245,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 words.extend(reel_audio.local_cues(reel_audio.parse_words(layer["path"]), start, end, layer["offset"]))
             else:
                 final_layers.append(layer)
-        if not any(layer["role"] == "text" for layer in layers):
+        if "text" not in declared[i]:
             final_layers.append(dict(role="text", start=0, end=duration, text=scene.text))
         if settings.subtitles and not explicit_captions:
             spoken = [layer for layer in final_layers if layer["role"] == "voice"]
@@ -245,7 +259,8 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
         for cue in captions:
             cue["words"] = [w for w in words if cue["start"] <= w["start"] < cue["end"]]
         compiled = dict(scene=i,id=scene.id or f"scene-{i:02}",duration=duration,frames=frames,camera=camera,
-                        captions=sorted(captions,key=lambda cue:cue["start"]),layers=final_layers)
+                        captions=sorted(captions,key=lambda cue:cue["start"]),
+                        layers=sorted(final_layers,key=lambda layer: bool(layer.get("graphic"))))
         if scene.visual is not None:
             visual = visual_engine.resolve(scene.visual,scene.text,scene.visualPrompt)
             transition = visual.pop("transition")

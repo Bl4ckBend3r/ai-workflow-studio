@@ -124,6 +124,12 @@ W storyboardzie lub kreatorze Smart Reel wybierz **Remotion**. Kompozycja React 
 
 Panel **Integracje** wskazuje brakujące pakiety i narzędzia. Opcjonalny runtime wymaga lokalnego Node.js, Chrome oraz zgodnych wersji 4.x `remotion`, `@remotion/bundler` i `@remotion/renderer`, a także `react` i `react-dom`. Ustaw `STUDIO_REMOTION_ROOT`, aby wskazać katalog zawierający istniejący `node_modules`. Domyślnie Studio sprawdza katalog `frontend`. Studio nie instaluje pakietów ani przeglądarki. [Dokumentacja Remotion](https://www.remotion.dev/docs/ssr) i [warunki licencji](https://www.remotion.dev/docs/license).
 
+### Edytor osi czasu
+
+W bloku **Produkcja rolki** kliknij **Otwórz oś czasu**. Wybierz scenę i dodaj klip na właściwej ścieżce. Przeciągnij środek klipu, aby go przesunąć, lub przeciągnij krawędź, aby go przyciąć. Głowicą ustawisz miejsce podziału. Przyciski kolejności ustalają porządek klipów na ścieżce. W ustawieniach klipu możesz podać czasy, wskazać plik, wpisać napis lub wyciszyć warstwę. Znaczniki podają czas rolki oraz sceny.
+
+Podgląd odtwarza dostępne źródła i napisy w czasie ustawionym głowicą. Efekty szablonu, przejścia i końcowy miks są widoczne w wyrenderowanym klipie. Edycja zapisuje istniejące warstwy Reel. Zmiana wizualna odświeża cache tylko zmienionej sceny.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

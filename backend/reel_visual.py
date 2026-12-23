@@ -116,16 +116,20 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
     for layer in scene["layers"]:
         start, end = layer["start"], layer["end"]
         timing = f'data-on="{start}" data-off="{end}"'
+        graphic = layer.get("graphic")
         if engine2 and layer["role"] in {"image", "video", "text"}:
-            timing += f' data-motion="{"title" if layer["role"] == "text" else "media"}"'
+            motion_kind = "overlay" if graphic else "title" if layer["role"] == "text" else "media"
+            timing += f' data-motion="{motion_kind}"'
             if layer["role"] in {"image","video"} and media_parts:
                 timing += " data-foreground"
+        media_class = "media layer timeline-graphic" if graphic else "media layer"
         if react and layer["role"] in {"image","video"}:
             target = f"react-media-{len(react_media)}"
-            react_media.append(dict(id=target, file=layer["file"], role=layer["role"], start=start, end=end))
-            media_parts.append(f'<div id="{target}" class="media layer" {timing}></div>')
+            react_media.append(dict(id=target, file=layer["file"], role=layer["role"], start=start, end=end,
+                                    graphic=bool(graphic)))
+            media_parts.append(f'<div id="{target}" class="{media_class}" {timing}></div>')
         elif layer["role"] == "image":
-            media_parts.append(f'<img class="media layer" {timing} src="{layer["file"]}">')
+            media_parts.append(f'<img class="{media_class}" {timing} src="{layer["file"]}">')
         elif layer["role"] == "video":
             # HyperFrames captures native video frames using its standard clip contract.
             track += 1
@@ -178,7 +182,8 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
         content = f'<div class="hf2-content">{counter}{content}</div>'
         if preview and safe:
             content += '<div class="hf2-guide" aria-hidden="true"></div>'
-    css = CSS + (VISUAL_CSS if visual else "") + (hyperframes_engine.CSS if engine2 else "")
+    css = (CSS + (VISUAL_CSS if visual else "") + (hyperframes_engine.CSS if engine2 else "")
+           + ".media.layer.timeline-graphic{object-fit:contain;clip-path:none;mask-image:none}")
     markup = f"""
     <main class="{layout}"{treatment} data-composition-id="root" data-start="0" data-duration="{duration}"
       data-width="{width}" data-height="{height}" style="width:{width}px;height:{height}px;
@@ -210,7 +215,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
         const progress=clamp((t-start)/(end-start)), p=ease(progress), intro=clamp(ease(clamp(progress*5)));
         el.style.visibility=t>=start&&t<end?'visible':'hidden';
         if({json.dumps(engine2)})return;
-        if(el.classList.contains('media')){{
+        if(el.classList.contains('media') && !el.classList.contains('timeline-graphic')){{
           let scale=1, x=0;
           if(camera==='pan'){{scale=1.16;x=(p-.5)*12;}}
           if(camera==='zoom')scale=1+p*.22;

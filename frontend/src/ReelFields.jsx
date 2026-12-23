@@ -1,4 +1,6 @@
-import React from 'react'
+import React, {lazy,Suspense,useEffect,useState} from 'react'
+
+const TimelineEditor = lazy(()=>import('./TimelineEditor'))
 
 const presets = {
   cinematic: 'Cinematic',
@@ -8,9 +10,9 @@ const presets = {
   product: 'Product Promo',
 }
 const roles = {
-  image: ['Obraz', 'image'], video: ['Wideo', 'video'], text: ['Tekst', 'text'],
+  image: ['Obraz', 'image'], video: ['Wideo', 'video'], text: ['Tekst', 'text'], graphic: ['Grafika', 'image'],
   voice: ['Lektor z pliku', 'audio'], music: ['Muzyka', 'audio'], effect: ['Efekt dźwiękowy', 'audio'],
-  subtitles: ['Napisy SRT', 'subtitles'], words: ['Znaczniki słów JSON', 'json'],
+  caption: ['Napis', 'text'], subtitles: ['Napisy SRT', 'subtitles'], words: ['Znaczniki słów JSON', 'json'],
 }
 
 function Select({label, value, options, onChange}) {
@@ -32,12 +34,65 @@ function NumberField({label, value, onChange, min = 0, max = 600, step = 0.1, op
     }}/></label>
 }
 
-export default function ReelFields({value = {}, change, disabled, sources = []}) {
+export default function ReelFields({value = {}, change, disabled, sources = [], board = [], boardUrl}) {
+  const [discovered,setDiscovered] = useState(null)
   const update = (key, next) => change({...value, [key]: next})
   const layers = value.placements || []
   const style = value.captionStyle || {}
   const edit = (index, fields) => update('placements', layers.map((layer, i) => i === index ? {...layer, ...fields} : layer))
   const editStyle = (key, next) => update('captionStyle', {...style, [key]: next})
+  useEffect(()=>{
+    if(!boardUrl) return
+    const abort = new AbortController()
+    fetch(boardUrl,{signal:abort.signal}).then(response=>response.ok?response.json():null).then(result=>{
+      if(Array.isArray(result?.scenes)) setDiscovered({url:boardUrl,scenes:result.scenes})
+    }).catch(()=>{})
+    return ()=>abort.abort()
+  },[boardUrl])
+  const received = boardUrl===discovered?.url ? discovered?.scenes || [] : []
+  const scenes = board.length ? board.map((scene,i)=>{
+    const runtime = scene.id ? received.find(item=>item.id===scene.id) : received[i]
+    return {...runtime,...scene}
+  }) : received
+  function layerInspector(index, layer, removed) {
+    const type = roles[layer.role][1]
+    const candidates = sources.filter(source => source.types.includes(type))
+    const assets = candidates.find(source=>source.id===layer.source)?.files?.filter(file=>file.type===type) || []
+    return <>
+      <div className="two">
+        <NumberField label="Scena" value={layer.scene} min={1} max={60} step={1} onChange={scene => edit(index, {scene})}/>
+        <Select label="Warstwa" options={Object.fromEntries(Object.entries(roles).map(([k, [title]]) => [k, title]))}
+          value={layer.role} onChange={role => edit(index, {role, source:'', filename:'', text:'', offset:0, fadeIn:0, fadeOut:0})}/>
+      </div>
+      {type === 'text' ? <label>Treść<textarea rows={2} maxLength={500}
+        value={layer.text || ''} onChange={e => edit(index, {text:e.target.value})}/></label> :
+        <Select label="Blok źródłowy" options={{'':'Wybierz połączony blok',
+          ...(layer.source && !candidates.some(c => c.id === layer.source) ? {[layer.source]:layer.source} : {}),
+          ...Object.fromEntries(candidates.map(c => [c.id,c.label]))}}
+          value={layer.source || ''} onChange={source => edit(index, {source,filename:''})}/>}
+      {type !== 'text' && (assets.length>1 || layer.filename) && <Select label="Artefakt"
+        options={{'':'Domyślny plik',...(layer.filename?{[layer.filename]:layer.filename}:{}),
+          ...Object.fromEntries(assets.map(file=>[file.filename,file.filename]))}}
+        value={layer.filename || ''} onChange={filename=>edit(index,{filename})}/>}
+      <div className="two">
+        <NumberField label="Początek w scenie (s)" value={layer.start ?? 0} step="any" onChange={start => edit(index, {start})}/>
+        <NumberField label="Koniec w scenie (s)" value={layer.end} step="any" optional onChange={end => edit(index, {end})}/>
+        {type !== 'text' && type !== 'image' &&
+          <NumberField label="Przesunięcie w źródle (s)" value={layer.offset ?? 0} step="any" onChange={offset => edit(index, {offset})}/>}
+        {type === 'audio' && <>
+          <NumberField label="Głośność (×)" value={layer.gain ?? 1} max={3} onChange={gain => edit(index, {gain})}/>
+          <NumberField label="Narastanie (s)" value={layer.fadeIn ?? 0} onChange={fadeIn => edit(index, {fadeIn})}/>
+          <NumberField label="Zanikanie (s)" value={layer.fadeOut ?? 0} onChange={fadeOut => edit(index, {fadeOut})}/>
+        </>}
+      </div>
+      <label className="reel-check"><input type="checkbox" checked={!!layer.muted}
+        onChange={event=>edit(index,{muted:event.target.checked})}/> Wycisz warstwę</label>
+      <button type="button" className="quiet danger" onClick={()=>{
+        update('placements',layers.filter((_,i)=>i!==index))
+        removed?.()
+      }}>Usuń warstwę</button>
+    </>
+  }
   return <fieldset className="film reel-fields" disabled={disabled}>
     <Select label="Szablon rolki" options={presets} value={value.preset || 'cinematic'} onChange={v => update('preset', v)}/>
     <div className="two">
@@ -73,37 +128,18 @@ export default function ReelFields({value = {}, change, disabled, sources = []})
       </div>
     </details>
     <p className="subtle">Podłącz oś czasu Storyboardu i porty mediów. Przypisz każdy plik do sceny.</p>
-    {layers.map((layer, index) => {
-      const type = roles[layer.role][1]
-      const candidates = sources.filter(source => source.types.includes(type))
-      return <details key={index} className="reel-layer">
+    <Suspense fallback={<p className="subtle">Wczytywanie osi czasu…</p>}>
+      <TimelineEditor settings={value} board={scenes} sources={sources} disabled={disabled}
+        onChange={next=>update('placements',next)} renderInspector={layerInspector}/>
+    </Suspense>
+    <details>
+      <summary>Parametry warstw</summary>
+      {layers.map((layer,index)=><details key={index} className="reel-layer">
         <summary>Scena {layer.scene} · {roles[layer.role][0]}</summary>
-        <div className="two">
-          <NumberField label="Scena" value={layer.scene} min={1} max={60} step={1} onChange={scene => edit(index, {scene})}/>
-          <Select label="Warstwa" options={Object.fromEntries(Object.entries(roles).map(([k, [title]]) => [k, title]))}
-            value={layer.role} onChange={role => edit(index, {role, source:'', text:''})}/>
-        </div>
-        {layer.role === 'text' ? <label>Treść<textarea rows={2} maxLength={500}
-          value={layer.text || ''} onChange={e => edit(index, {text:e.target.value})}/></label> :
-          <Select label="Blok źródłowy" options={{'':'Wybierz połączony blok',
-            ...(layer.source && !candidates.some(c => c.id === layer.source) ? {[layer.source]:layer.source} : {}),
-            ...Object.fromEntries(candidates.map(c => [c.id,c.label]))}}
-            value={layer.source || ''} onChange={source => edit(index, {source})}/>}
-        <div className="two">
-          <NumberField label="Początek w scenie (s)" value={layer.start ?? 0} onChange={start => edit(index, {start})}/>
-          <NumberField label="Koniec w scenie (s)" value={layer.end} optional onChange={end => edit(index, {end})}/>
-          {layer.role !== 'text' && layer.role !== 'image' &&
-            <NumberField label="Przesunięcie w źródle (s)" value={layer.offset ?? 0} onChange={offset => edit(index, {offset})}/>}
-          {type === 'audio' && <>
-            <NumberField label="Głośność (×)" value={layer.gain ?? 1} max={3} onChange={gain => edit(index, {gain})}/>
-            <NumberField label="Narastanie (s)" value={layer.fadeIn ?? 0} onChange={fadeIn => edit(index, {fadeIn})}/>
-            <NumberField label="Zanikanie (s)" value={layer.fadeOut ?? 0} onChange={fadeOut => edit(index, {fadeOut})}/>
-          </>}
-        </div>
-        <button type="button" className="quiet danger" onClick={() => update('placements', layers.filter((_, i) => i !== index))}>Usuń warstwę</button>
-      </details>
-    })}
-    <button type="button" className="secondary" disabled={disabled || layers.length >= 120}
-      onClick={() => update('placements', [...layers, {scene:1, role:'image', source:'', start:0}])}>Dodaj warstwę</button>
+        {layerInspector(index,layer)}
+      </details>)}
+      <button type="button" className="secondary" disabled={disabled || layers.length >= 120}
+        onClick={() => update('placements', [...layers, {scene:1, role:'image', source:'', start:0}])}>Dodaj warstwę</button>
+    </details>
   </fieldset>
 }

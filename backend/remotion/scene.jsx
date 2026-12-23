@@ -8,7 +8,7 @@ const mediaStyle = {width: '100%', height: '100%', objectFit: 'cover'};
 
 function Media({layer}) {
   const src = staticFile(layer.file);
-  if (layer.role === 'image') return <Img src={src} style={mediaStyle}/>;
+  if (layer.role === 'image') return <Img src={src} style={layer.graphic ? {...mediaStyle, objectFit:'contain'} : mediaStyle}/>;
   const from = Math.ceil(layer.start * data.fps - 1e-8);
   const end = Math.ceil(layer.end * data.fps - 1e-8);
   if (end <= from) return null;
