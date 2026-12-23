@@ -1,0 +1,34 @@
+{
+  "templates": {
+    "kinetic-typography": {"label":"Kinetic Typography","easing":"back-out","camera":"static","overlay":"ribbon","typography":"display","palette":"neon","transition":"zoom"},
+    "animated-infographics": {"label":"Animated Infographics","easing":"ease-out","camera":"static","overlay":"bars","typography":"mono","palette":"blueprint","transition":"slide"},
+    "cinematic-storytelling": {"label":"Cinematic Storytelling","easing":"ease-in-out","camera":"ken-burns","overlay":"letterbox","typography":"serif","palette":"cinema","transition":"crossfade"},
+    "parallax": {"label":"Parallax","easing":"ease-in-out","camera":"pan","overlay":"depth","typography":"sans","palette":"lagoon","transition":"crossfade"},
+    "modern-motion-graphics": {"label":"Modern Motion Graphics","easing":"back-out","camera":"zoom","overlay":"orbit","typography":"display","palette":"electric","transition":"zoom"},
+    "minimalist-editorial": {"label":"Minimalist Editorial","easing":"ease-out","camera":"static","overlay":"rule","typography":"serif","palette":"paper","transition":"fade"},
+    "product-showcase": {"label":"Product Showcase","easing":"ease-out","camera":"zoom","overlay":"spotlight","typography":"sans","palette":"product","transition":"cut"},
+    "educational-explainer": {"label":"Educational Explainer","easing":"ease-out","camera":"static","overlay":"highlight","typography":"sans","palette":"learning","transition":"slide"}
+  },
+  "palettes": {
+    "neon": {"label":"Neon","colors":["#271342","#ddff48","#ffffff"]},
+    "blueprint": {"label":"Błękit techniczny","colors":["#0b2138","#52e5ff","#ebfbff"]},
+    "cinema": {"label":"Bursztyn","colors":["#111725","#f2aa66","#fff1d2"]},
+    "lagoon": {"label":"Laguna","colors":["#07352f","#a2f5c5","#f2fff9"]},
+    "electric": {"label":"Elektryczny fiolet","colors":["#26135d","#fc80ff","#f9f2ff"]},
+    "paper": {"label":"Jasny papier","colors":["#f8f0e2","#af492d","#30241f"]},
+    "product": {"label":"Róż i granat","colors":["#251931","#ffc0dc","#fff6fc"]},
+    "learning": {"label":"Zieleń i krem","colors":["#163738","#ffcb79","#fff5d8"]}
+  },
+  "typography": {
+    "display": {"label":"Nagłówkowa","font":"Arial Black, Arial, sans-serif"},
+    "serif": {"label":"Szeryfowa","font":"Georgia, serif"},
+    "sans": {"label":"Bezszeryfowa","font":"Arial, sans-serif"},
+    "mono": {"label":"Monospace","font":"Consolas, monospace"}
+  },
+  "options": {
+    "easing":{"linear":"Liniowe","ease-in":"Przyspieszenie","ease-out":"Zwolnienie","ease-in-out":"Przyspieszenie i zwolnienie","back-out":"Sprężyste"},
+    "camera":{"static":"Statyczna","pan":"Panorama","zoom":"Zbliżenie","ken-burns":"Ken Burns"},
+    "overlay":{"none":"Brak","ribbon":"Wstęga","bars":"Słupki","letterbox":"Ramka kinowa","depth":"Warstwy głębi","orbit":"Orbity","rule":"Linia redakcyjna","spotlight":"Reflektor","highlight":"Podkreślenie"},
+    "transition":{"cut":"Cięcie","fade":"Wygaszenie","slide":"Przesunięcie","zoom":"Zbliżenie","crossfade":"Przenikanie"}
+  }
+}

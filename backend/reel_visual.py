@@ -3,6 +3,7 @@ import html
 import json
 from dataclasses import dataclass
 
+from backend.visual_engine import CATALOG
 
 @dataclass(frozen=True)
 class Preset:
@@ -50,10 +51,65 @@ CSS = """
 .subtitle mark{color:var(--accent);background:transparent}
 """
 
+VISUAL_CSS = """
+.ve .overlay{background:linear-gradient(0deg,#0009,transparent 58%)}
+.ve .frame{display:none}
+.ve .wash{background:radial-gradient(ellipse at 68% 28%,var(--accent),transparent 65%);opacity:.2}
+.ve .copy{bottom:20%;font-size:var(--title);line-height:1.04}
+.ve-effect{position:absolute;inset:0;pointer-events:none;z-index:2;--progress:0;--intro:0}
+.ve-effect i{display:block;position:absolute}
+.ve-kinetic-typography .copy{bottom:35%;font-size:calc(var(--title)*1.32);letter-spacing:-.08em;text-align:center;text-transform:uppercase;text-shadow:.05em .05em var(--bg)}
+.ve-word{display:inline-block}
+.ve-ribbon i{inset:36% -9% 43%;background:var(--accent);opacity:.62;transform:rotate(-11deg) scaleX(var(--intro))}
+.ve-animated-infographics .copy{bottom:13%;font-size:calc(var(--title)*.78);padding:.45em;background:var(--bg);border-left:3px solid var(--accent)}
+.ve-bars{inset:12% 9% 42%;display:flex;align-items:end;gap:4%;border-bottom:1px solid var(--accent);background:repeating-linear-gradient(0deg,#fff1 0 1px,transparent 1px 24%)}
+.ve-bars span{position:relative;display:flex;flex-direction:column;justify-content:end;width:100%;height:100%;min-width:0}
+.ve-bars b{display:block;background:var(--accent);height:calc(var(--value)*var(--intro));min-height:1px;border-radius:4px 4px 0 0}
+.ve-bars small{color:var(--ink);font:500 calc(var(--title)*.34)/1.1 Arial;overflow-wrap:anywhere;padding-top:.3em}
+.ve-cinematic-storytelling .copy{bottom:17%;left:10%;border-left:3px solid var(--accent);padding-left:.6em}
+.ve-letterbox i{inset:0;border-top:solid var(--bg) 26px;border-bottom:solid var(--bg) 30px;opacity:var(--intro)}
+.ve-letterbox i+i{inset:11% 8%;border:0;border-top:1px solid var(--accent);border-bottom:1px solid var(--accent);transform:scaleX(var(--intro))}
+.ve-parallax .copy{bottom:31%;max-width:80%;text-shadow:0 3px 15px var(--bg)}
+.ve-depth i{inset:15% 15% 40%;border:2px solid var(--accent);transform:translateX(calc((var(--progress) - .5)*70%)) rotate(-20deg);opacity:.6}
+.ve-depth i+i{inset:33% 24% 19%;background:var(--accent);transform:translateX(calc((.5 - var(--progress))*90%)) rotate(18deg);opacity:.22}
+.ve-modern-motion-graphics .copy{bottom:33%;letter-spacing:-.045em;line-height:.96}
+.ve-orbit i{width:75%;aspect-ratio:1;right:-16%;top:9%;border:15px solid var(--accent);border-radius:50%;transform:rotate(calc(var(--progress)*175deg)) scale(var(--intro));border-right-color:transparent}
+.ve-orbit i+i{width:47%;right:10%;top:18%;border:3px dashed var(--ink);transform:rotate(calc(var(--progress)*-200deg)) scale(var(--intro))}
+.ve-minimalist-editorial .copy{bottom:22%;left:10%;right:13%;font-weight:500;line-height:1.18}
+.ve-minimalist-editorial .overlay{background:linear-gradient(0deg,var(--bg) 7%,transparent 80%)}
+.ve-rule i{inset:12% 10%;border-top:1px solid var(--accent);border-bottom:1px solid var(--accent);transform:scaleX(var(--intro));transform-origin:left}
+.ve-product-showcase .media{clip-path:inset(5% 10% 27% round 8%);object-fit:contain}
+.ve-product-showcase .copy{text-align:center;bottom:10%;font-size:calc(var(--title)*.78)}
+.ve-spotlight i{inset:6% 10% 28%;border:2px solid var(--accent);border-radius:9%;opacity:var(--intro);background:linear-gradient(112deg,transparent 32%,#fff5 50%,transparent 66%);background-size:230% 100%;background-position:calc(var(--progress)*170%) 0}
+.ve-educational-explainer .copy{bottom:21%;padding:.55em;background:var(--bg);border:1px solid var(--accent);border-radius:.2em;font-size:calc(var(--title)*.74);line-height:1.27}
+.ve-highlight i{inset:12% 10% auto;height:5%;background:var(--accent);clip-path:polygon(0 20%,100% 0,95% 90%,2% 100%);transform:scaleX(var(--intro));transform-origin:left}
+.ve-highlight i+i{inset:28% 12% auto;height:2%;opacity:.55}
+"""
 
-def composition(scene, width, height, preset, subtitles):
+
+def visual_overlay(visual):
+    overlay = visual["overlay"]
+    if overlay=="none":
+        return ""
+    body = "<i></i><i></i>"
+    if overlay=="bars":
+        if visual["bars"]:
+            body = "".join(
+                f'<span><b style="--value:{bar["value"]:g}%"></b><small>{html.escape(bar["label"])} · {bar["value"]:g}%</small></span>'
+                for bar in visual["bars"])
+        else:
+            body = "".join(f'<span><b style="--value:{value}%"></b></span>' for value in (45,72,56,86))
+    return f'<div class="ve-effect ve-{overlay}" aria-hidden="true">{body}</div>'
+
+
+def composition(scene, width, height, preset, subtitles, *, preview=False):
     bg, accent, ink = preset.colors
     font = preset.font
+    visual = scene.get("visual")
+    template = visual["template"] if visual else ""
+    if visual:
+        bg, accent, ink = CATALOG["palettes"][visual["palette"]]["colors"]
+        font = CATALOG["typography"][visual["typography"]]["font"]
     media_parts, text_parts, track = [], [], 0
     for layer in scene["layers"]:
         start, end = layer["start"], layer["end"]
@@ -67,7 +123,10 @@ def composition(scene, width, height, preset, subtitles):
                                f'data-start="{start}" data-duration="{end-start:.8f}" data-track-index="{track}" '
                                f'src="{layer["file"]}"></video>')
         elif layer["role"] == "text":
-            text_parts.append(f'<div class="copy layer" {timing}>{html.escape(layer["text"])}</div>')
+            copy = html.escape(layer["text"])
+            if template=="kinetic-typography":
+                copy = " ".join(f'<span class="ve-word">{word}</span>' for word in copy.split())
+            text_parts.append(f'<div class="copy layer" {timing}>{copy}</div>')
     cues = []
     for cue in scene["captions"]:
         words = cue.get("words", [])
@@ -83,21 +142,39 @@ def composition(scene, width, height, preset, subtitles):
         cues.append(f'<div class="subtitle layer {subtitles.position}" style="{style}" '
                     f'data-on="{cue["start"]}" data-off="{cue["end"]}">{content}</div>')
     duration = scene["duration"]
-    return f"""<!doctype html><meta charset="utf-8"><style>{CSS}</style>
-    <main class="{preset.layout}" data-composition-id="root" data-start="0" data-duration="{duration}"
+    security = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' if preview else ""
+    playback = "requestAnimationFrame(function tick(t){seek((t/1000)%duration);requestAnimationFrame(tick)});" if preview else ""
+    layout = f"ve ve-{template}" if visual else preset.layout
+    overlay = visual_overlay(visual) if visual else ""
+    easing = visual["easing"] if visual else "linear"
+    return f"""<!doctype html><meta charset="utf-8">{security}<style>{CSS}{VISUAL_CSS if visual else ''}</style>
+    <main class="{layout}" data-composition-id="root" data-start="0" data-duration="{duration}"
       data-width="{width}" data-height="{height}" style="width:{width}px;height:{height}px;
       --bg:{bg};--accent:{accent};--ink:{ink};--font:{font};--title:{round(min(width,height)*0.084)}px">
-    <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{''.join(text_parts)}{''.join(cues)}
+    <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{''.join(text_parts)}{''.join(cues)}
     </main>
     <script>
     const nodes = [...document.querySelectorAll('.layer')], words = [...document.querySelectorAll('[data-word-start]')];
     const duration={duration}, camera={json.dumps(scene["camera"])}, motion={json.dumps(preset.motion)};
+    const template={json.dumps(template)}, easing={json.dumps(easing)}, effect=document.querySelector('.ve-effect');
+    const clamp=n=>Math.min(1,Math.max(0,n));
+    function ease(p){{
+      if(easing==='ease-in')return p*p;
+      if(easing==='ease-out')return 1-(1-p)**3;
+      if(easing==='ease-in-out')return p*p*(3-2*p);
+      if(easing==='back-out')return 1+2.7*(p-1)**3+1.7*(p-1)**2;
+      return p;
+    }}
     let time=0;
     function seek(t){{
       time=t;
+      if(effect){{
+        effect.style.setProperty('--progress',ease(clamp(t/duration)));
+        effect.style.setProperty('--intro',clamp(ease(clamp(t/(duration*.45)))));
+      }}
       nodes.forEach(el=>{{
         const start=+el.dataset.on, end=+el.dataset.off;
-        const p=Math.min(1,Math.max(0,(t-start)/(end-start))), intro=Math.min(1,p*5);
+        const progress=clamp((t-start)/(end-start)), p=ease(progress), intro=clamp(ease(clamp(progress*5)));
         el.style.visibility=t>=start&&t<end?'visible':'hidden';
         if(el.classList.contains('media')){{
           let scale=1, x=0;
@@ -107,9 +184,17 @@ def composition(scene, width, height, preset, subtitles):
           el.style.transform='translateX('+x+'%) scale('+scale+')';
         }} else if(el.classList.contains('copy')) {{
           el.style.opacity=intro;
-          if(motion==='rise')el.style.transform='translateY('+((1-intro)*55)+'%)';
-          if(motion==='pop')el.style.transform='scale('+(.82+intro*.18)+')';
-          if(motion==='reveal')el.style.clipPath='inset(0 '+((1-intro)*100)+'% 0 0)';
+          if(template==='kinetic-typography'){{
+            [...el.children].forEach((word,index)=>{{
+              const phase=ease(clamp(progress*5-index/Math.max(1,el.children.length)));
+              word.style.opacity=clamp(phase);
+              word.style.transform='translateY('+((1-phase)*65)+'%) scale('+(.65+.35*phase)+')';
+            }});
+          }} else if(['animated-infographics','minimalist-editorial','educational-explainer'].includes(template) || (!template&&motion==='reveal')){{
+            el.style.clipPath='inset(0 '+((1-intro)*100)+'% 0 0)';
+          }} else if(['modern-motion-graphics','product-showcase'].includes(template) || (!template&&motion==='pop')){{
+            el.style.transform='scale('+(.82+ease(clamp(progress*5))*.18)+')';
+          }} else if(template || motion==='rise')el.style.transform='translateY('+((1-intro)*55)+'%)';
         }}
       }});
       words.forEach(el=>{{el.style.color=t>=+el.dataset.wordStart&&t<+el.dataset.wordEnd?'var(--accent)':'';}});
@@ -117,5 +202,5 @@ def composition(scene, width, height, preset, subtitles):
     }}
     const tl={{duration:()=>duration,totalDuration:()=>duration,seek,pause:()=>tl,play:()=>tl,
       time:t=>t===undefined?time:seek(t),totalTime:t=>t===undefined?time:seek(t),paused:()=>true}};
-    seek(0);window.__timelines={{root:tl}};
+    seek(0);window.__timelines={{root:tl}};{playback}
     </script>"""

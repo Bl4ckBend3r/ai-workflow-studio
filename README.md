@@ -102,6 +102,12 @@ W **Kreatorze filmów** wybierz **Fast** (SDXL i animacja proceduralna), **Quali
 
 Generator najpierw przygotowuje obrazy SDXL we wspólnym stylu, następnie generuje maksymalnie dwa wybrane klipy. Wykonuje zadania GPU kolejno i sprawdza wolny VRAM przed inferencją. Wagi są zwalniane przy zmianie modelu lub niedoborze pamięci, jeśli kolejka ComfyUI jest pusta. Trafienia w cache nie uruchamiają GPU. Klipy nakładają się na obrazy scen bez zmiany ich czasu. Po błędzie klipu Reel automatycznie animuje obraz proceduralnie, a generator pokazuje powód.
 
+### Visual Engine 1.0
+
+W **Storyboardzie** otwórz **Animacja sceny**, wybierz jeden z ośmiu szablonów i dostosuj tempo ruchu, kamerę, nakładkę, typografię, paletę oraz przejście. W infografice możesz podać etykiety i wartości procentowe. Podgląd odtwarza zapętloną próbkę szablonu bez mediów, korzystając z tej samej kompozycji co HyperFrames.
+
+Smart Reel ustawia wybór automatyczny. Studio wykorzystuje sugestię z istniejącego planu lub wybiera szablon lokalnie z treści sceny. Ręczny wybór ma pierwszeństwo. Przejście jest przypisane do wejścia sceny i zachowuje czas osi. Sceny z opcją **Ustawienia rolki** korzystają z dotychczasowego presetu Reel.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

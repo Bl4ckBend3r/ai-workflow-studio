@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, scene_generator, storyboard
+from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, reel_visual, scene_generator, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -26,7 +26,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -364,6 +364,12 @@ class SmartReelScene(BaseModel):
     text: str = Field(min_length=1,max_length=500)
     visualPrompt: str = Field(min_length=1,max_length=3000)
     motionPrompt: str = Field(default="",max_length=1500)
+    visualTemplate: str | None = Field(default=None,max_length=64)
+
+    @field_validator("visualTemplate")
+    @classmethod
+    def known_template(cls, value):
+        return value if value in visual_engine.TEMPLATES else None
 
 
 class SmartReelPlan(BaseModel):
@@ -378,7 +384,8 @@ def plan_smart_reel(request: SmartReelRequest):
         raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
     prompt = f"""Plan one short vertical reel. Return only JSON with exactly {request.scenes} scenes:
 {{"style":"shared visual palette, lighting and subject details",
-"scenes":[{{"text":"short Polish narration","visualPrompt":"English image description","motionPrompt":"English motion description or empty"}}]}}.
+"scenes":[{{"text":"short Polish narration","visualPrompt":"English image description","motionPrompt":"English motion description or empty","visualTemplate":"template ID"}}]}}.
+Choose a visualTemplate for each scene from {', '.join(visual_engine.TEMPLATES)}.
 Keep the same subject and aesthetic. Mark up to {min(2,max(1,request.scenes//2))} scenes for video motion.
 Return descriptions only, no code, URLs, extra keys or durations.
 User brief follows.\n"""
@@ -393,6 +400,17 @@ User brief follows.\n"""
         raise HTTPException(422,"Agent zwrócił nieprawidłowy storyboard") from exc
     except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
         raise HTTPException(502,"Sprawdź instalację i logowanie CLI agenta") from exc
+
+
+@app.post("/api/reel/visual-preview")
+def visual_preview(scene: storyboard.Scene):
+    visual = visual_engine.resolve(scene.visual or visual_engine.Options(),scene.text,scene.visualPrompt)
+    duration = min(scene.duration,4)
+    details = dict(duration=duration,camera=visual["camera"],visual=visual,captions=[],
+                   layers=[dict(role="text",text=scene.text,start=0,end=duration)])
+    html = reel_visual.composition(details,216,384,reel_visual.PRESETS["cinematic"],
+                                   reel.SubtitleStyle(),preview=True)
+    return {"template":visual["template"],"html":html}
 
 
 @app.post("/api/propose")

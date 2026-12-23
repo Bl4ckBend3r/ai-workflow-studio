@@ -14,6 +14,7 @@ import ModelsPanel from './ModelsPanel.jsx';
 import SceneProgress from './SceneProgress.jsx';
 import VideoFields from './ImageVideoFields.jsx';
 
+const SceneVisualFields=React.lazy(()=>import('./SceneVisualFields.jsx'));
 const ports=portRules(portSpec);
 const portInfo=t=>portSpec.types[t]||{label:'Dowolny',color:'#8793aa'};
 
@@ -69,6 +70,7 @@ function Board({board,disabled,change,sources}){
  {!x.mediaSource&&<label>Prompt ruchu · Smart Reel<textarea rows={2} maxLength={1500} value={x.motionPrompt||''}
   onChange={e=>set(i,'motionPrompt',e.target.value)}/></label>}
  </details>
+ <React.Suspense fallback={null}><SceneVisualFields scene={x} api={api} change={visual=>set(i,'visual',visual)}/></React.Suspense>
  <div className="board-row"><label>Sekundy<input type="number" min="0.5" max="60" step="0.1" value={x.duration} onChange={e=>set(i,'duration',e.target.value===''?'':+e.target.value)}/></label>
  <button type="button" className="quiet danger" title={'Usuń scenę '+(i+1)} onClick={()=>change(board.filter((_,j)=>j!==i))}><Trash2 size={15}/></button></div></fieldset>)}
  <button type="button" className="secondary" disabled={disabled||board.length>=60} onClick={()=>change([...board,{text:'',duration:3}])}><Plus size={15}/> Dodaj scenę</button></div>
@@ -108,7 +110,8 @@ function Wizard({load,tools,active}){
  }
  function openReel(plan){
   const frames=data.duration*data.fps, base=Math.floor(frames/data.scenes)
-  const scenes=plan.scenes.map((scene,i)=>({...scene,id:`scene-${i+1}`,
+  const scenes=plan.scenes.map(({visualTemplate,...scene},i)=>({...scene,id:`scene-${i+1}`,
+   visual:{template:'auto',suggestion:visualTemplate||null},
    duration:Math.floor((base+(i<frames%data.scenes?1:0))*1000/data.fps)/1000}))
   if(production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
    scenes[Math.floor(scenes.length/2)].motionPrompt='Slow camera push, subtle movement, keep the same subject and lighting'

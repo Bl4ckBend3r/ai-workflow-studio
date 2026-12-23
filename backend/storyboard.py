@@ -3,6 +3,7 @@ import json
 import re
 
 from pydantic import BaseModel, Field
+from backend.visual_engine import Options
 
 MAX_SCENES = 60
 MAX_SECONDS = 600
@@ -16,6 +17,7 @@ class Scene(BaseModel):
     visualPrompt: str = Field(default="", max_length=3000)
     motionPrompt: str = Field(default="", max_length=1500)
     mediaSource: str | None = Field(default=None, pattern=SCENE_ID)
+    visual: Options | None = None
 
 
 def reading_time(text):
@@ -71,6 +73,8 @@ def build(board, text):
             entry["motionPrompt"] = scene.motionPrompt.strip()
         if scene.mediaSource:
             entry["mediaSource"] = scene.mediaSource
+        if scene.visual is not None:
+            entry["visual"] = scene.visual.model_dump(exclude_none=True,exclude_defaults=True)
         listed.append(entry)
         clips.append(dict(scene=sid, start=start, end=round(start + length, 3), duration=length))
         start = clips[-1]["end"]

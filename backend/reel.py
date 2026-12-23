@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, media, narration, reel_audio, reel_visual, storyboard
+from backend import acceleration, artifacts, media, narration, reel_audio, reel_visual, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, check_cancelled, run_command
 
@@ -244,8 +244,14 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             captions = []
         for cue in captions:
             cue["words"] = [w for w in words if cue["start"] <= w["start"] < cue["end"]]
-        output.append(dict(scene=i, id=scene.id or f"scene-{i:02}", duration=duration, frames=frames, camera=camera,
-                           captions=sorted(captions,key=lambda cue:cue["start"]), layers=final_layers))
+        compiled = dict(scene=i,id=scene.id or f"scene-{i:02}",duration=duration,frames=frames,camera=camera,
+                        captions=sorted(captions,key=lambda cue:cue["start"]),layers=final_layers)
+        if scene.visual is not None:
+            visual = visual_engine.resolve(scene.visual,scene.text,scene.visualPrompt)
+            transition = visual.pop("transition")
+            compiled.update(visual=visual,camera=visual["camera"],
+                            transition=transition if scene.visual.transition or settings.transition=="preset" else settings.transition)
+        output.append(compiled)
     if sum(s["duration"] for s in output) > storyboard.MAX_SECONDS:
         raise ValueError("Gotowa rolka przekracza 600 s")
     return output
@@ -269,6 +275,10 @@ def scene_key(scene, settings, versions, known):
     config = dict(layers=visual, duration=scene["duration"], camera=scene["camera"],
                   captions=scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
                   size=dimensions(settings), fps=settings.fps, tools=versions)
+    if "visual" in scene:
+        controls = scene["visual"]
+        config["visual"] = dict(controls,colors=visual_engine.CATALOG["palettes"][controls["palette"]]["colors"],
+                                font=visual_engine.CATALOG["typography"][controls["typography"]]["font"])
     return hashlib.sha256(json.dumps(config,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -362,8 +372,9 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
     transition = settings.transition
     if transition == "preset":
         transition = reel_visual.PRESETS[settings.preset].transition
+    transitions = [scene.get("transition",transition) for scene in scenes[1:]]
     base = [ffmpeg,"-v","error","-y"]
-    if transition == "cut" or len(clips)==1:
+    if all(mode=="cut" for mode in transitions):
         (folder/"clips.txt").write_text("".join(f"file '{p.name}'\n" for p in clips), encoding="ascii")
         inputs = ["-f","concat","-safe","1","-i","clips.txt"]
         video_filter, video_map, audio_index = [], ["-map","0:v:0"], 1
@@ -374,12 +385,16 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
             inputs += ["-i",clip.name]
             filters.append(f"[{i}:v:0]settb=AVTB,setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{i}]")
         current = "v0"
-        for i, (previous, following) in enumerate(zip(scenes,scenes[1:]),1):
+        for i, (previous, following, mode) in enumerate(zip(scenes,scenes[1:],transitions),1):
+            cumulative += previous["duration"]
+            if mode=="cut":
+                filters.append(f"[{current}][v{i}]concat=n=2:v=1:a=0,settb=AVTB[join{i}]")
+                current = f"join{i}"
+                continue
             fade_frames = min(round(settings.fps*0.33), following["frames"]//2, previous["frames"]//2)
             fade = fade_frames/settings.fps
-            cumulative += previous["duration"]
             filters.extend([f"[{current}]tpad=stop_mode=clone:stop={fade_frames}[pad{i}]",
-                            f"[pad{i}][v{i}]xfade=transition={TRANSITIONS[transition]}:"
+                            f"[pad{i}][v{i}]xfade=transition={TRANSITIONS[mode]}:"
                             f"duration={fade:.9f}:offset={cumulative:.9f}[join{i}]"])
             current = f"join{i}"
         video_filter = ["-filter_complex_threads","1","-filter_complex",";".join(filters)]
@@ -454,7 +469,10 @@ def render(settings, received, root, folder):
     for scene in compiled:
         end = start+scene["duration"]
         layers = [{k:v for k,v in x.items() if k not in ("path","length")} for x in scene["layers"]]
-        clips.append(dict(scene=scene["id"],start=start,end=end,duration=scene["duration"],layers=layers))
+        clip = dict(scene=scene["id"],start=start,end=end,duration=scene["duration"],layers=layers)
+        if scene.get("visual"):
+            clip.update(visual=scene["visual"],transition=scene["transition"])
+        clips.append(clip)
         start = end
     chart = dict(version=1, duration=start, tracks=[dict(type="scenes",clips=clips)])
     chart_path = folder/"reel-timeline.json"
