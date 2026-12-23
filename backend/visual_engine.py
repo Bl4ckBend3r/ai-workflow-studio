@@ -47,6 +47,14 @@ class Counter(BaseModel):
     suffix: str = Field(default="", max_length=8)
 
 
+class Treatment(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    mask: Literal["full", "rounded", "diagonal", "oval"] | None = None
+    gradient: Literal["none", "shade", "spotlight"] | None = None
+    shadow: Literal["none", "soft", "strong"] | None = None
+    parallax: float | None = Field(default=None, ge=0, le=1)
+
+
 class Options(BaseModel):
     model_config = ConfigDict(extra="forbid")
     template: str = "auto"
@@ -58,10 +66,11 @@ class Options(BaseModel):
     palette: str | None = None
     transition: str | None = None
     bars: list[Bar] = Field(default_factory=list,max_length=5)
-    renderer: Literal["auto", "classic", "hyperframes-2"] | None = None
+    renderer: Literal["auto", "classic", "hyperframes-2", "ffmpeg"] | None = None
     safeZones: bool = True
     motion: dict[Literal["media", "title", "overlay", "chart", "counter"], Motion] = Field(default_factory=dict)
     counter: Counter | None = None
+    treatment: Treatment | None = None
 
     @field_validator("template","suggestion","easing","camera","overlay","typography","palette","transition")
     @classmethod
@@ -107,10 +116,18 @@ def resolve(options, text, prompt=""):
     visual = dict(template=template,bars=[bar.model_dump() for bar in options.bars],**controls)
     structured = template in {"animated-infographics", "kinetic-typography", "educational-explainer",
                               "modern-motion-graphics", "product-showcase"}
+    if options.renderer == "ffmpeg":
+        visual.update(renderer="ffmpeg", safeZones=options.safeZones)
     if options.renderer == "hyperframes-2" or (
-        options.renderer == "auto" and (structured or options.bars or options.motion or options.counter)
+        options.renderer == "auto" and (structured or options.bars or options.motion or options.counter
+                                        or options.treatment or template == "parallax")
     ):
+        default = dict(mask="rounded" if template == "product-showcase" else "full",
+                       gradient="spotlight" if template == "modern-motion-graphics" else "shade",
+                       shadow="soft", parallax=.65 if template == "parallax" else 0)
         visual.update(renderer="hyperframes-2", safeZones=options.safeZones,
                       motion={layer: motion.model_dump() for layer, motion in options.motion.items()},
-                      counter=options.counter.model_dump() if options.counter else None)
+                      counter=options.counter.model_dump() if options.counter else None,
+                      treatment=dict(default, **(options.treatment.model_dump(exclude_none=True)
+                                                 if options.treatment else {})))
     return visual

@@ -42,6 +42,10 @@ class HyperFramesEngineTests(unittest.TestCase):
                 visual_engine.Options(motion=motion)
         with self.assertRaises(ValueError):
             visual_engine.Options(renderer="https://example.test")
+        for treatment in ({"mask":"url(https://example.test)"},{"gradient":"custom"},
+                          {"parallax":1.5}, {"shadow":"position:absolute"}):
+            with self.subTest(treatment=treatment), self.assertRaises(ValueError):
+                visual_engine.Options(treatment=treatment)
 
     def test_preview_uses_scene_clock_and_escapes_composition_text(self):
         scene = dict(text="<script>bad()</script>",duration=8,visual={
@@ -62,7 +66,43 @@ class HyperFramesEngineTests(unittest.TestCase):
         scene["visual"]["safeZones"] = False
         self.assertNotIn('class="hf2-guide"', client.post("/api/reel/visual-preview",json=scene).json()["html"])
 
+    def test_preview_aspect_and_parameterized_treatment(self):
+        scene = dict(text="Pejzaż",duration=1.5,visual={"renderer":"auto","suggestion":"parallax",
+                     "treatment":{"mask":"oval","gradient":"spotlight","shadow":"strong"}})
+        wide = client.post("/api/reel/visual-preview?format=16%3A9",json=scene).json()
+        self.assertEqual((wide["renderer"],wide["width"],wide["height"]), ("hyperframes-2",272,153))
+        for marker in ('hf2-wide', 'data-mask="oval"', 'data-gradient="spotlight"',
+                       'data-shadow="strong"', 'parallax=0.65'):
+            self.assertIn(marker,wide["html"])
+        self.assertNotIn('class="hf2-guide"',wide["html"])
+        square = client.post("/api/reel/visual-preview?format=1%3A1",json=scene).json()
+        self.assertEqual(square["width"],square["height"])
+        self.assertIn('hf2-square',square["html"])
+        self.assertEqual(client.post("/api/reel/visual-preview?format=custom",json=scene).status_code,422)
+
     def test_fallback_has_separate_cache_and_cancellation_does_not_retry(self):
+        visual = visual_engine.resolve(visual_engine.Options(renderer="hyperframes-2"), "A")
+        scene = dict(visual=visual,camera=visual["camera"],captions=[],layers=[],duration=1,scene=1)
+        settings = reel.Settings()
+        tools = {"hyperframes":"local-cli"}
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            cached = folder/"cached.mp4"
+            cached.write_bytes(b"fixture")
+            failure = reel.SceneRenderError("test")
+            with patch.object(reel,"cached_scene",side_effect=[failure,(cached,True)]) as render:
+                clips, hits = reel.render_scenes(folder,folder/"cache",[scene],settings,tools, {}, {})
+            attempted = [call.args[1] for call in render.call_args_list]
+            self.assertNotEqual(reel.scene_key(attempted[0],settings,{},{}),
+                                reel.scene_key(attempted[1],settings,{},{}))
+            self.assertEqual((hits, scene["renderer"], scene["renderFallback"]), (1,"classic","test"))
+            self.assertEqual(clips[0].read_bytes(), b"fixture")
+            with patch.object(reel,"cached_scene",side_effect=Cancelled("test")) as render:
+                with self.assertRaises(Cancelled):
+                    reel.render_scenes(folder,folder/"cache",[scene],settings,tools, {}, {})
+                render.assert_called_once()
+
+    def test_uses_ffmpeg_when_hyperframes_is_unavailable_or_fails(self):
         visual = visual_engine.resolve(visual_engine.Options(renderer="hyperframes-2"), "A")
         scene = dict(visual=visual,camera=visual["camera"],captions=[],layers=[],duration=1,scene=1)
         settings = reel.Settings()
@@ -71,17 +111,14 @@ class HyperFramesEngineTests(unittest.TestCase):
             cached = folder/"cached.mp4"
             cached.write_bytes(b"fixture")
             failure = reel.SceneRenderError("test")
-            with patch.object(reel,"cached_scene",side_effect=[failure,(cached,True)]) as render:
-                clips, hits = reel.render_scenes(folder,folder/"cache",[scene],settings,{}, {}, {})
-            attempted = [call.args[1] for call in render.call_args_list]
-            self.assertNotEqual(reel.scene_key(attempted[0],settings,{},{}),
-                                reel.scene_key(attempted[1],settings,{},{}))
-            self.assertEqual((hits, scene["renderer"], scene["renderFallback"]), (1,"classic","test"))
-            self.assertEqual(clips[0].read_bytes(), b"fixture")
-            with patch.object(reel,"cached_scene",side_effect=Cancelled("test")) as render:
-                with self.assertRaises(Cancelled):
-                    reel.render_scenes(folder,folder/"cache",[scene],settings,{}, {}, {})
-                render.assert_called_once()
+            for cli, attempts in ((None, []), ("local-cli", [failure,failure])):
+                with patch.object(reel,"cached_scene",side_effect=[*attempts,(cached,True)]) as render:
+                    reel.render_scenes(folder,folder/"cache",[scene],settings,{"hyperframes":cli},{},{})
+                self.assertEqual(render.call_count,len(attempts)+1)
+                fallback = render.call_args.args[1]
+                self.assertEqual((scene["renderer"],fallback["renderMode"]),("ffmpeg","ffmpeg"))
+                self.assertIn("renderFallback",scene)
+                self.assertNotEqual(reel.scene_key(scene,settings,{},{}),reel.scene_key(fallback,settings,{},{}))
 
     def test_scene_previews_do_not_enter_video_connections(self):
         video = dict(id="main", type="video", node="reel")

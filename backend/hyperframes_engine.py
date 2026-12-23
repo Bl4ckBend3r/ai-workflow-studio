@@ -5,10 +5,25 @@ import json
 
 CSS = """
 .hf2-content{position:absolute;inset:0;z-index:3;pointer-events:none}
+.hf2 .media{clip-path:none;object-fit:cover}
+.hf2[data-mask=rounded] .media{clip-path:inset(7% 9% 22% round 8%)}
+.hf2[data-mask=diagonal] .media{clip-path:polygon(0 0,100% 0,100% 83%,0 100%)}
+.hf2[data-mask=oval] .media{clip-path:ellipse(47% 42% at 50% 45%)}
+.hf2[data-depth=on] .media[data-foreground]{mask-image:linear-gradient(90deg,transparent 4%,#000 55%)}
+.hf2[data-gradient=none] .overlay{background:none}
+.hf2[data-gradient=shade] .overlay{background:linear-gradient(0deg,#000c,transparent 64%)}
+.hf2[data-gradient=spotlight] .overlay{background:radial-gradient(ellipse at 60% 35%,transparent 25%,#000b 100%)}
+.hf2[data-shadow=none] .copy{text-shadow:none}
+.hf2[data-shadow=soft] .copy{text-shadow:0 .06em .18em #000}
+.hf2[data-shadow=strong] .copy{text-shadow:0 .07em .12em #000,0 0 .11em #000}
+.hf2.hf2-wide .ve-bars{inset:12% 9% 19% 52%}
+.hf2-wide.ve-animated-infographics .copy{right:53%;bottom:16%}
+.hf2-wide.ve-animated-infographics .hf2-counter{top:26%;right:53%}
+.hf2.hf2-square .ve-bars{inset:10% 10% 48%}
+.hf2-square.ve-animated-infographics .copy{bottom:8%}
 .hf2-safe .hf2-content{clip-path:inset(10% 12% 20% 8%)}
 .hf2-safe .copy{bottom:28%;left:10%;right:14%}
 .hf2-safe.ve-kinetic-typography .copy{bottom:38%}
-.hf2.ve-kinetic-typography .copy{text-shadow:0 .04em .14em #000,0 0 .1em #000}
 .hf2-safe .ve-bars{inset:15% 16% 51% 11%}
 .hf2-safe .subtitle.bottom{bottom:21%}
 .hf2-safe .subtitle.top{top:12%}
@@ -60,7 +75,10 @@ function seekLayers(t){
     const right=keys[next<0?keys.length-1:next], left=keys[Math.max(0,next<0?keys.length-1:next-1)];
     const p=left===right?0:ease((progress-left.at)/(right.at-left.at),curve);
     const mix=key=>left[key]+(right[key]-left[key])*p;
-    el.style.transform='translate('+mix('x')+'%,'+mix('y')+'%) scale('+mix('scale')+')';
+    const depth=parallax*(el.hasAttribute('data-foreground') ? 1 : -.45);
+    const shift=name==='media' ? depth*(progress-.5)*18 : 0;
+    const scale=mix('scale')+(name==='media' ? Math.abs(depth)*.2 : 0);
+    el.style.transform='translate('+(mix('x')+shift)+'%,'+mix('y')+'%) scale('+scale+')';
     el.style.opacity=phase<begin?0:clamp(mix('opacity'));
     const intro=clamp(ease(clamp(progress/.5),curve));
     el.style.setProperty('--intro',intro);
@@ -82,4 +100,4 @@ function seekLayers(t){
 
 def timeline(visual):
     # Motion contains only finite numbers and validated layer/easing names.
-    return f'const layerMotion={json.dumps(visual["motion"])};\n{SCRIPT}'
+    return f'const layerMotion={json.dumps(visual["motion"])}, parallax={visual["treatment"]["parallax"]};\n{SCRIPT}'

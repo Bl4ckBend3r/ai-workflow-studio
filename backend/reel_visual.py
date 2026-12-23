@@ -119,6 +119,8 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
         timing = f'data-on="{start}" data-off="{end}"'
         if engine2 and layer["role"] in {"image", "video", "text"}:
             timing += f' data-motion="{"title" if layer["role"] == "text" else "media"}"'
+            if layer["role"] in {"image","video"} and media_parts:
+                timing += " data-foreground"
         if layer["role"] == "image":
             media_parts.append(f'<img class="media layer" {timing} src="{layer["file"]}">')
         elif layer["role"] == "video":
@@ -148,13 +150,20 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
                     f'data-on="{cue["start"]}" data-off="{cue["end"]}">{content}</div>')
     duration = scene["duration"]
     security = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' if preview else ""
-    playback = "requestAnimationFrame(function tick(t){seek((t/1000)%duration);requestAnimationFrame(tick)});" if preview else ""
+    playback = (f"const fit=()=>document.querySelector('main').style.zoom=Math.min(innerWidth/{width},innerHeight/{height});"
+                "addEventListener('resize',fit);fit();"
+                "requestAnimationFrame(function tick(t){seek((t/1000)%duration);requestAnimationFrame(tick)});") if preview else ""
     layout = f"ve ve-{template}" if visual else preset.layout
     overlay = visual_overlay(visual, engine2) if visual else ""
     easing = visual["easing"] if visual else "linear"
     content = "".join(text_parts + cues)
+    treatment = ""
     if engine2:
-        layout += " hf2"
+        layout += " hf2 " + ("hf2-wide" if width > height else "hf2-square" if width == height else "hf2-portrait")
+        style = visual["treatment"]
+        depth = "on" if style["parallax"] else "off"
+        treatment = (f' data-mask="{style["mask"]}" data-gradient="{style["gradient"]}"'
+                     f' data-shadow="{style["shadow"]}" data-depth="{depth}"')
         safe = height > width and visual["safeZones"]
         if safe:
             layout += " hf2-safe"
@@ -163,7 +172,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
         if preview and safe:
             content += '<div class="hf2-guide" aria-hidden="true"></div>'
     return f"""<!doctype html><meta charset="utf-8">{security}<style>{CSS}{VISUAL_CSS if visual else ''}{hyperframes_engine.CSS if engine2 else ''}</style>
-    <main class="{layout}" data-composition-id="root" data-start="0" data-duration="{duration}"
+    <main class="{layout}"{treatment} data-composition-id="root" data-start="0" data-duration="{duration}"
       data-width="{width}" data-height="{height}" style="width:{width}px;height:{height}px;
       --bg:{bg};--accent:{accent};--ink:{ink};--font:{font};--title:{round(min(width,height)*0.084)}px">
     <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{content}

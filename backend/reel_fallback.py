@@ -1,0 +1,49 @@
+"""Local FFmpeg scene fallback. Input text is read from data files."""
+import textwrap
+
+from backend.processes import run_command
+
+
+def render(scene, folder, ffmpeg, size, fps, preset, subtitles):
+    width, height = size
+    duration = scene["duration"]
+    args = [ffmpeg,"-v","error","-y","-filter_complex_threads","1","-f","lavfi","-i",
+            f"color=c=0x{preset.colors[0][1:]}:s={width}x{height}:r={fps}:d={duration}"]
+    filters, previous = [], "0:v"
+    media = [layer for layer in scene["layers"] if layer["role"] in {"image","video"}]
+    for i, layer in enumerate(media, 1):
+        image = layer["role"] == "image"
+        args += ["-protocol_whitelist","file"]
+        if image:
+            args += ["-loop","1","-framerate",str(fps),"-t",str(layer["end"]-layer["start"])]
+        args += ["-i",layer["file"]]
+        start, end = layer["start"], layer["end"]
+        filters += [
+            f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},setsar=1,setpts=PTS-STARTPTS+{start}/TB[media{i}]",
+            f"[{previous}][media{i}]overlay=eof_action=pass:repeatlast=0:"
+            f"enable='gte(t,{start})*lt(t,{end})'[base{i}]",
+        ]
+        previous = f"base{i}"
+    titles = [(layer, False) for layer in scene["layers"] if layer["role"] == "text"]
+    titles += [(cue, True) for cue in scene["captions"]]
+    for i, (layer, caption) in enumerate(titles):
+        size = max(10, round(min(width,height)*(subtitles.size/100 if caption else .065)))
+        color = subtitles.color if caption else preset.colors[2]
+        safe = scene.get("visual", {}).get("safeZones", False) and height > width
+        top, bottom = (.12,.21) if safe else (.07,.10)
+        positions = {"bottom":f"h-th-h*{bottom}", "center":"(h-th)/2", "top":f"h*{top}"}
+        y = positions[subtitles.position] if caption else "h*.65-th/2"
+        filename = f"label-{i}.txt"
+        line_width = max(8,int(width*.79/(size*.65)))
+        wrapped = "\n".join(textwrap.fill(line, width=line_width) for line in layer["text"].splitlines())
+        (folder/filename).write_text(wrapped, encoding="utf-8")
+        filters.append(f"[{previous}]drawtext=textfile={filename}:expansion=none:fontsize={size}:"
+                       f"fontcolor=0x{color[1:]}:borderw={max(1,size//12)}:bordercolor=black:"
+                       f"x=(w-tw)/2:y={y}:enable='gte(t,{layer['start']})*lt(t,{layer['end']})'[text{i}]")
+        previous = f"text{i}"
+    if filters:
+        args += ["-filter_complex",";".join(filters)]
+    args += ["-map",f"[{previous}]" if filters else previous,"-an","-frames:v",str(scene["frames"]),
+             "-c:v","libx264","-pix_fmt","yuv420p","-preset","veryfast","-movflags","+faststart","scene.mp4"]
+    run_command(args, folder, timeout=420)

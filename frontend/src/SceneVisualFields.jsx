@@ -10,7 +10,13 @@ const controls = [
   ['transition','Przejście do sceny',catalog.options.transition],
 ]
 
-const renderers = {auto:'Automatycznie według sceny', 'hyperframes-2':'HyperFrames 2.0', classic:'HyperFrames klasyczny'}
+const renderers = {auto:'Automatycznie według sceny', 'hyperframes-2':'HyperFrames 2.0',
+  classic:'HyperFrames klasyczny',ffmpeg:'FFmpeg · uproszczona scena'}
+const treatments = [
+  ['mask','Maska tła',{full:'Pełny kadr',rounded:'Zaokrąglona',diagonal:'Ukośna',oval:'Owalna'}],
+  ['gradient','Gradient',{none:'Wyłączony',shade:'Przyciemnienie od dołu',spotlight:'Światło punktowe'}],
+  ['shadow','Cień tekstu',{none:'Wyłączony',soft:'Miękki',strong:'Mocny'}],
+]
 const layers = {media:'Tło',title:'Tytuł',overlay:'Nakładka',chart:'Wykres',counter:'Licznik'}
 const transforms = [
   ['at','Czas (%)',0,100,100,0],['x','Przesunięcie X (%)',-100,100,1,0],
@@ -54,10 +60,11 @@ export default function SceneVisualFields({scene, api, change}) {
   const [preview,setPreview] = useState(null)
   const [error,setError] = useState('')
   const [loading,setLoading] = useState(false)
+  const [format,setFormat] = useState('9:16')
   const visual = scene.visual
   const bars = visual?.bars || []
   const label = visual ? catalog.templates[visual.template]?.label || 'Automatycznie' : 'Z rolki'
-  const version = JSON.stringify([visual,scene.text,scene.visualPrompt,scene.duration])
+  const version = JSON.stringify([visual,scene.text,scene.visualPrompt,scene.duration,format])
   const edit = (field,value) => change({...visual,[field]:value})
   const updateBar = (index,field,value) => edit('bars',bars.map((bar,i) => i===index ? {...bar,[field]:value} : bar))
   const updateMotion = (layer,value) => {
@@ -66,13 +73,15 @@ export default function SceneVisualFields({scene, api, change}) {
     else delete motion[layer]
     edit('motion',motion)
   }
+  const updateTreatment = (field,value) => edit('treatment',{...visual.treatment,[field]:value})
 
   async function loadPreview() {
     setError(''); setLoading(true)
     try {
       const request = {text:scene.text?.trim() || 'Przykładowa scena',duration:Number(scene.duration) || 3,
         visualPrompt:scene.visualPrompt || '',visual}
-      const result = await api('/api/reel/visual-preview',{method:'POST',body:JSON.stringify(request)})
+      const result = await api('/api/reel/visual-preview?format='+encodeURIComponent(format),
+        {method:'POST',body:JSON.stringify(request)})
       setPreview({...result,version})
     } catch (error) {
       setError(error.message)
@@ -110,8 +119,17 @@ export default function SceneVisualFields({scene, api, change}) {
         <button type="button" className="secondary" disabled={bars.length>=5}
           onClick={()=>edit('bars',[...bars,{label:'',value:0}])}>Dodaj słupek</button>
       </details>
-      {visual.renderer && visual.renderer!=='classic' && <details>
+      {['auto','hyperframes-2'].includes(visual.renderer) && <details>
         <summary>Warstwy i klatki kluczowe</summary>
+        <div className="two">{treatments.map(([key,title,choices])=><label key={key}>{title}
+          <select value={visual.treatment?.[key] || ''} onChange={event=>updateTreatment(key,event.target.value || null)}>
+            <option value="">Z szablonu</option>
+            {Object.entries(choices).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          </select></label>)}
+          <label>Siła paralaksy (%)<input type="number" min="0" max="100" step="any" placeholder="Z szablonu"
+            value={visual.treatment?.parallax!=null?visual.treatment.parallax*100:''}
+            onChange={event=>updateTreatment('parallax',event.target.value===''?null:Number(event.target.value)/100)}/></label>
+        </div>
         <label><input type="checkbox" checked={visual.safeZones ?? true}
           onChange={event=>edit('safeZones',event.target.checked)}/> Bezpieczne strefy w pionie</label>
         <label><input type="checkbox" checked={!!visual.counter}
@@ -126,14 +144,19 @@ export default function SceneVisualFields({scene, api, change}) {
         {Object.entries(layers).map(([id,title])=><LayerMotion key={id} label={title} motion={visual.motion?.[id]}
           update={value=>updateMotion(id,value)}/>)}
       </details>}
-      <button type="button" className="secondary" disabled={loading} onClick={loadPreview}>
-        {loading?'Wczytywanie…':'Podgląd animacji'}
-      </button>
+      {visual.renderer==='ffmpeg' ? <p className="subtle">Klip sceny pojawi się w Rezultatach po renderowaniu.</p> : <>
+        <label>Proporcje podglądu<select value={format} onChange={event=>setFormat(event.target.value)}>
+          {['9:16','16:9','1:1'].map(id=><option key={id}>{id}</option>)}
+        </select></label>
+        <button type="button" className="secondary" disabled={loading} onClick={loadPreview}>
+          {loading?'Wczytywanie…':'Podgląd animacji'}
+        </button>
+      </>}
       {error && <p role="alert" className="error-text">{error}</p>}
       {preview?.version===version && <>
         <p className="subtle">{catalog.templates[preview.template]?.label} · {renderers[preview.renderer]} · próbka bez mediów</p>
         <iframe title="Podgląd animacji sceny" className="scene-visual-preview" sandbox="allow-scripts"
-          srcDoc={preview.html} width="216" height="384"/>
+          srcDoc={preview.html} width={preview.width} height={preview.height}/>
       </>}
     </>}
   </details>

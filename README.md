@@ -114,6 +114,10 @@ W storyboardzie otwórz **Animacja sceny** i wybierz **Renderer sceny**. Tryb au
 
 **Warstwy i klatki kluczowe** pozwalają ustawić własne czasy, easing i ruch tła, tekstu, nakładki, słupków i licznika. Czasy są procentami okna warstwy. W pionie bezpieczna strefa domyślnie ogranicza tekst i napisy. Podgląd w storyboardzie pokazuje animację bez mediów. W **Rezultatach** klipy scen 2.0 z właściwymi mediami są dostępne osobno od pełnego MP4. Render wykorzystuje wyłącznie lokalne szablony i zweryfikowane artefakty, a niezmienione sceny są pobierane z cache.
 
+W ustawieniach warstw można zmienić maskę tła, gradient, cień tekstu i siłę paralaksy. W podglądzie wybierz 9:16, 16:9 lub 1:1. Układ wykresu dostosowuje się do kadru. Czas sceny jest zachowany z dokładnością do klatki. Włączona synchronizacja z narracją może wydłużyć scenę.
+
+FFmpeg jest dostępny ręcznie i uruchamia się automatycznie, gdy HyperFrames lub Chrome jest niedostępny albo oba tryby HyperFrames odrzucą scenę. Uproszczony klip zachowuje lokalne tła, podstawowy tekst, napisy i oś czasu. Efekty HTML/CSS wymagają HyperFrames.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.
