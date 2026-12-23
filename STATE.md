@@ -62,3 +62,5 @@ Obejrzano klatki rzeczywistych renderów 9:16 i 16:9 oraz klatkę awaryjnego FFm
 W HyperFrames 2.0 wykres ze storyboardu i nakładka szablonu mogą działać w tej samej scenie z niezależnym ruchem. Zaliczone 10 testów celowanych. Dwie klatki próbki potwierdziły osobne fazy animacji. FFprobe potwierdził 36 klatek w 1,50 s, a ponowne wykonanie użyło cache.
 
 Opcjonalny renderer Remotion reużywa osi i szablonów Visual Engine. Jest dostępny w storyboardzie i Smart Reel, ma własny klucz cache i raportuje brakujące pakiety w Integracjach. Zaliczone 12 testów celowanych oraz build frontendu. Lokalnie brakuje pakietów Remotion, więc próbka uruchomiła fallback HyperFrames 2.0. FFprobe potwierdził 36 klatek w 1,50 s i ponowne użycie cache. Natywny render Remotion pozostaje niezweryfikowany.
+
+Natywny render zweryfikowano po tymczasowej instalacji Remotion i CLI 4.0.550 w ignorowanym `studio-data`, z istniejącym Chrome. Bez fallbacku. FFprobe potwierdził H.264, 640 × 360, 24 FPS, 36 klatek i 1,50 s. Na dwóch klatkach sprawdzono zmianę tła z obrazu na wideo oraz animację licznika i wykresu. Ponowne wykonanie pobrało scenę z cache. Kod renderera nie wymagał poprawek.
