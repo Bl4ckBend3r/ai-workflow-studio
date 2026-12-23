@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, media, narration, reel_audio, reel_visual, storyboard, visual_engine
+from backend import acceleration, artifacts, hyperframes_engine, media, narration, reel_audio, reel_visual, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, check_cancelled, run_command
 
@@ -310,40 +310,63 @@ def stage_visuals(scene, directory, ffmpeg, settings):
     return dict(scene,layers=layers)
 
 
+class SceneRenderError(RuntimeError):
+    pass
+
+
+def cached_scene(cachedir, scene, settings, tools, versions, env, known):
+    key = scene_key(scene, settings, versions, known)
+    target = cachedir / (key+".mp4")
+    with CACHE_LOCKS[int(key[:2],16)%len(CACHE_LOCKS)]:
+        check_cancelled()
+        if target.is_file() and target.resolve()==target and target.stat().st_size:
+            try:
+                verify_video(target, tools["ffprobe"], settings, scene["duration"], False)
+                return target, True
+            except Cancelled:
+                raise
+            except (ValueError, StopIteration, KeyError, RuntimeError):
+                pass
+        with tempfile.TemporaryDirectory(dir=cachedir) as temporary:
+            working = Path(temporary)
+            staged = stage_visuals(scene, working, tools["ffmpeg"], settings)
+            source = reel_visual.composition(staged, *dimensions(settings),
+                                            reel_visual.PRESETS[settings.preset], settings.captionStyle)
+            (working/"index.html").write_text(source, encoding="utf-8")
+            args = [tools["hyperframes"],"render",".","--fps",str(settings.fps),
+                    "--workers","1","--output","scene.mp4"]
+            if settings.resolution == 360:
+                args.extend(["--quality","draft"])
+            output = working/"scene.mp4"
+            try:
+                run_command(args, working, env=env, timeout=420)
+                verify_video(output, tools["ffprobe"], settings, scene["duration"], False)
+            except Cancelled:
+                raise
+            except (ValueError, StopIteration, KeyError, RuntimeError, TimeoutError) as exc:
+                raise SceneRenderError(f"HyperFrames, scena {scene['scene']}: {exc}") from exc
+            output.replace(target)
+    return target, False
+
+
 def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
     known, clips, hits = {}, [], 0
     cachedir.mkdir(parents=True, exist_ok=True)
     for scene in scenes:
-        check_cancelled()
-        key = scene_key(scene, settings, versions, known)
-        target = cachedir / (key+".mp4")
-        with CACHE_LOCKS[int(key[:2],16)%len(CACHE_LOCKS)]:
-            check_cancelled()
-            valid = target.is_file() and target.resolve()==target and target.stat().st_size
-            if valid:
-                try:
-                    verify_video(target, tools["ffprobe"], settings, scene["duration"], False)
-                except Cancelled:
-                    raise
-                except (ValueError, StopIteration, KeyError, RuntimeError):
-                    valid = False
-            if valid:
-                hits += 1
-            else:
-                with tempfile.TemporaryDirectory(dir=cachedir) as temporary:
-                    working = Path(temporary)
-                    staged = stage_visuals(scene, working, tools["ffmpeg"], settings)
-                    source = reel_visual.composition(staged, *dimensions(settings),
-                                                    reel_visual.PRESETS[settings.preset], settings.captionStyle)
-                    (working/"index.html").write_text(source, encoding="utf-8")
-                    args = [tools["hyperframes"],"render",".","--fps",str(settings.fps),
-                            "--workers","1","--output","scene.mp4"]
-                    if settings.resolution == 360:
-                        args.extend(["--quality","draft"])
-                    run_command(args, working, env=env, timeout=420)
-                    output = working/"scene.mp4"
-                    verify_video(output, tools["ffprobe"], settings, scene["duration"], False)
-                    output.replace(target)
+        visual = scene.get("visual", {})
+        renderer = visual.get("renderer", "classic")
+        try:
+            target, cached = cached_scene(cachedir, scene, settings, tools, versions, env, known)
+        except SceneRenderError as exc:
+            if renderer != "hyperframes-2":
+                raise
+            classic = {key: value for key, value in visual.items()
+                       if key not in {"renderer", "safeZones", "motion", "counter"}}
+            target, cached = cached_scene(cachedir, dict(scene, visual=classic), settings, tools, versions, env, known)
+            renderer = "classic"
+            scene["renderFallback"] = str(exc)
+        scene["renderer"] = renderer
+        hits += int(cached)
         clip = folder/f"clip-{scene['scene']:02}.mp4"
         clip.unlink(missing_ok=True)
         try:
@@ -453,7 +476,8 @@ def render(settings, received, root, folder):
     browser = Path(chrome)
     env = dict(tool_environment("node","ffmpeg","ffprobe"), HYPERFRAMES_BROWSER_PATH=chrome,
                HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
-    versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{})}
+    versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{}),
+                "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{})}
     versions["hyperframes"] = run_command([tools["hyperframes"],"--version"],folder,env=env,timeout=15)
     for name in ("ffmpeg","ffprobe"):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
@@ -469,15 +493,26 @@ def render(settings, received, root, folder):
     for scene in compiled:
         end = start+scene["duration"]
         layers = [{k:v for k,v in x.items() if k not in ("path","length")} for x in scene["layers"]]
-        clip = dict(scene=scene["id"],start=start,end=end,duration=scene["duration"],layers=layers)
+        clip = dict(scene=scene["id"],start=start,end=end,duration=scene["duration"],layers=layers,
+                    renderer=scene["renderer"])
+        if "renderFallback" in scene:
+            clip["renderFallback"] = scene["renderFallback"]
         if scene.get("visual"):
             clip.update(visual=scene["visual"],transition=scene["transition"])
         clips.append(clip)
         start = end
     chart = dict(version=1, duration=start, tracks=[dict(type="scenes",clips=clips)])
+    info["sceneRenderers"] = [clip["renderer"] for clip in clips]
+    info["rendererFallbacks"] = sum("renderFallback" in clip for clip in clips)
     chart_path = folder/"reel-timeline.json"
     chart_path.write_text(json.dumps(chart,ensure_ascii=False,indent=2),encoding="utf-8")
     outputs = [(chart_path,"timeline",None)]
+    width, height = dimensions(settings)
+    for scene, clip in zip(compiled, clips):
+        if scene.get("visual", {}).get("renderer") == "hyperframes-2":
+            outputs.append((folder/f"clip-{scene['scene']:02}.mp4", "video",
+                            {"scenePreview": True, "scene": scene["id"], "duration": scene["duration"],
+                             "renderer": clip["renderer"], "width": width, "height": height}))
     srt = folder/"captions.srt"
     if reel_audio.write_srt(compiled,srt):
         outputs.append((srt,"subtitles",None))

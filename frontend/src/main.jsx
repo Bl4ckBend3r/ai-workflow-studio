@@ -111,7 +111,7 @@ function Wizard({load,tools,active}){
  function openReel(plan){
   const frames=data.duration*data.fps, base=Math.floor(frames/data.scenes)
   const scenes=plan.scenes.map(({visualTemplate,...scene},i)=>({...scene,id:`scene-${i+1}`,
-   visual:{template:'auto',suggestion:visualTemplate||null},
+   visual:{template:'auto',suggestion:visualTemplate||null,renderer:'auto'},
    duration:Math.floor((base+(i<frames%data.scenes?1:0))*1000/data.fps)/1000}))
   if(production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
    scenes[Math.floor(scenes.length/2)].motionPrompt='Slow camera push, subtle movement, keep the same subject and lighting'

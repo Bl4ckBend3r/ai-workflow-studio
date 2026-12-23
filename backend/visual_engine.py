@@ -2,9 +2,9 @@
 import json
 import re
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 CATALOG = json.loads(Path(__file__).with_name("visual_catalog.json").read_text(encoding="utf-8"))
 TEMPLATES = CATALOG["templates"]
@@ -14,6 +14,37 @@ class Bar(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     label: Annotated[str, StringConstraints(min_length=1,max_length=45)]
     value: float = Field(ge=0,le=100,allow_inf_nan=False)
+
+
+class Keyframe(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    at: float = Field(ge=0, le=1)
+    x: float = Field(default=0, ge=-100, le=100)
+    y: float = Field(default=0, ge=-100, le=100)
+    scale: float = Field(default=1, ge=.25, le=3)
+    opacity: float = Field(default=1, ge=0, le=1)
+
+
+class Motion(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    start: float = Field(default=0, ge=0, lt=1)
+    end: float = Field(default=1, gt=0, le=1)
+    easing: Literal["linear", "ease-in", "ease-out", "ease-in-out", "back-out"] | None = None
+    keyframes: list[Keyframe] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def check_timing(self):
+        times = [frame.at for frame in self.keyframes]
+        if self.end <= self.start or any(a >= b for a, b in zip(times, times[1:])):
+            raise ValueError("Koniec ruchu i czasy klatek kluczowych muszą następować rosnąco")
+        return self
+
+
+class Counter(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    value: int = Field(ge=-9999999, le=9999999)
+    label: str = Field(default="", max_length=45)
+    suffix: str = Field(default="", max_length=8)
 
 
 class Options(BaseModel):
@@ -27,6 +58,10 @@ class Options(BaseModel):
     palette: str | None = None
     transition: str | None = None
     bars: list[Bar] = Field(default_factory=list,max_length=5)
+    renderer: Literal["auto", "classic", "hyperframes-2"] | None = None
+    safeZones: bool = True
+    motion: dict[Literal["media", "title", "overlay", "chart", "counter"], Motion] = Field(default_factory=dict)
+    counter: Counter | None = None
 
     @field_validator("template","suggestion","easing","camera","overlay","typography","palette","transition")
     @classmethod
@@ -67,4 +102,15 @@ def resolve(options, text, prompt=""):
         template = options.suggestion or automatic(text,prompt,options.bars)
     controls = {key:getattr(options,key) or TEMPLATES[template][key] for key in
                 ("easing","camera","overlay","typography","palette","transition")}
-    return dict(template=template,bars=[bar.model_dump() for bar in options.bars],**controls)
+    if options.bars and options.overlay is None and options.renderer in {"auto", "hyperframes-2"}:
+        controls["overlay"] = "bars"
+    visual = dict(template=template,bars=[bar.model_dump() for bar in options.bars],**controls)
+    structured = template in {"animated-infographics", "kinetic-typography", "educational-explainer",
+                              "modern-motion-graphics", "product-showcase"}
+    if options.renderer == "hyperframes-2" or (
+        options.renderer == "auto" and (structured or options.bars or options.motion or options.counter)
+    ):
+        visual.update(renderer="hyperframes-2", safeZones=options.safeZones,
+                      motion={layer: motion.model_dump() for layer, motion in options.motion.items()},
+                      counter=options.counter.model_dump() if options.counter else None)
+    return visual

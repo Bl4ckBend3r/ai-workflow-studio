@@ -405,12 +405,12 @@ User brief follows.\n"""
 @app.post("/api/reel/visual-preview")
 def visual_preview(scene: storyboard.Scene):
     visual = visual_engine.resolve(scene.visual or visual_engine.Options(),scene.text,scene.visualPrompt)
-    duration = min(scene.duration,4)
+    duration = scene.duration
     details = dict(duration=duration,camera=visual["camera"],visual=visual,captions=[],
                    layers=[dict(role="text",text=scene.text,start=0,end=duration)])
     html = reel_visual.composition(details,216,384,reel_visual.PRESETS["cinematic"],
                                    reel.SubtitleStyle(),preview=True)
-    return {"template":visual["template"],"html":html}
+    return {"template":visual["template"],"renderer":visual.get("renderer","classic"),"html":html}
 
 
 @app.post("/api/propose")
@@ -572,6 +572,8 @@ def collect(run, nid):
             continue
         s, t = ports.resolve(edge, blocks)
         for item in artifacts.of_step(DATA, run["id"], edge["source"], run["steps"][edge["source"]]):
+            if (item.get("metadata") or {}).get("scenePreview"):
+                continue
             if s in ("any", item["type"]) and ports.compatible(item["type"], t) and (t, item["id"], item["node"]) not in seen:
                 seen.add((t, item["id"], item["node"]))
                 found.append((t, item))
@@ -833,8 +835,10 @@ def advance(run_id: str):
                 folder.mkdir(parents=True, exist_ok=True)
                 settings = reel.Settings.model_validate(data.get("reel", {}))
                 metadata, extra = reel.render(settings, received, DATA, folder)
+                fallback_count = metadata.get("rendererFallbacks", 0)
+                fallback = f" · zastąpiono renderer w {fallback_count} scenach" if fallback_count else ""
                 result = dict(text="", filename="video.mp4", metadata=metadata,
-                              note=f"HyperFrames · {metadata['scenes']} scen · {metadata['cacheHits']} z cache")
+                              note=f"HyperFrames · {metadata['scenes']} scen · {metadata['cacheHits']} z cache{fallback}")
             else: result = {"text":previous,"note":"Zebrano tekst"}
             if run["mode"] == "execute":
                 folder = DATA / "runs" / run_id / nid

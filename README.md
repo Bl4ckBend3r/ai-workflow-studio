@@ -108,6 +108,12 @@ W **Storyboardzie** otwórz **Animacja sceny**, wybierz jeden z ośmiu szablonó
 
 Smart Reel ustawia wybór automatyczny. Studio wykorzystuje sugestię z istniejącego planu lub wybiera szablon lokalnie z treści sceny. Ręczny wybór ma pierwszeństwo. Przejście jest przypisane do wejścia sceny i zachowuje czas osi. Sceny z opcją **Ustawienia rolki** korzystają z dotychczasowego presetu Reel.
 
+### HyperFrames Engine 2.0
+
+W storyboardzie otwórz **Animacja sceny** i wybierz **Renderer sceny**. Tryb automatyczny Smart Reel wybiera 2.0 lokalnie dla scen z danymi, rozbudowaną typografią, ruchem graficznym, prezentacją produktu lub wyjaśnieniem. Pozostałe sceny korzystają z klasycznej kompozycji. Starsze workflow zachowują dotychczasowy wybór. W razie błędu renderu 2.0 Studio ponawia scenę w trybie klasycznym i zapisuje tę informację na osi.
+
+**Warstwy i klatki kluczowe** pozwalają ustawić własne czasy, easing i ruch tła, tekstu, nakładki, słupków i licznika. Czasy są procentami okna warstwy. W pionie bezpieczna strefa domyślnie ogranicza tekst i napisy. Podgląd w storyboardzie pokazuje animację bez mediów. W **Rezultatach** klipy scen 2.0 z właściwymi mediami są dostępne osobno od pełnego MP4. Render wykorzystuje wyłącznie lokalne szablony i zweryfikowane artefakty, a niezmienione sceny są pobierane z cache.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

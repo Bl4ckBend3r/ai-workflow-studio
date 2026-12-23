@@ -10,6 +10,46 @@ const controls = [
   ['transition','Przejście do sceny',catalog.options.transition],
 ]
 
+const renderers = {auto:'Automatycznie według sceny', 'hyperframes-2':'HyperFrames 2.0', classic:'HyperFrames klasyczny'}
+const layers = {media:'Tło',title:'Tytuł',overlay:'Nakładka',chart:'Wykres',counter:'Licznik'}
+const transforms = [
+  ['at','Czas (%)',0,100,100,0],['x','Przesunięcie X (%)',-100,100,1,0],
+  ['y','Przesunięcie Y (%)',-100,100,1,0],['scale','Skala (%)',25,300,100,1],
+  ['opacity','Krycie (%)',0,100,100,1],
+]
+
+function LayerMotion({label, motion, update}) {
+  const frames = motion?.keyframes || []
+  const edit = (field,value) => update({...motion,[field]:value})
+  const updateFrame = (index,field,value) => edit('keyframes',
+    frames.map((frame,i)=>i===index ? {...frame,[field]:value} : frame))
+  const nextAt = frames.length ? (frames.at(-1).at+1)/2 : 0
+
+  return <details>
+    <summary>{label}</summary>
+    <div className="two">
+      {[['start','Początek (%)',0],['end','Koniec (%)',1]].map(([key,title,initial])=>
+        <label key={key}>{title}<input type="number" step="any" min="0" max="100"
+          value={(motion?.[key] ?? initial)*100} onChange={event=>edit(key,Number(event.target.value)/100)}/></label>)}
+      <label>Easing<select value={motion?.easing || ''} onChange={event=>edit('easing',event.target.value || null)}>
+        <option value="">Z szablonu</option>
+        {Object.entries(catalog.options.easing).map(([id,title])=><option key={id} value={id}>{title}</option>)}
+      </select></label>
+    </div>
+    {frames.map((frame,i)=><fieldset key={i}>
+      <legend>Klatka kluczowa {i+1}</legend>
+      <div className="two">{transforms.map(([key,title,min,max,factor,initial])=>
+        <label key={key}>{title}<input type="number" step="any" min={min} max={max}
+          value={(frame[key] ?? initial)*factor}
+          onChange={event=>updateFrame(i,key,Number(event.target.value)/factor)}/></label>)}</div>
+      <button type="button" className="quiet" onClick={()=>edit('keyframes',frames.filter((_,index)=>index!==i))}>Usuń klatkę</button>
+    </fieldset>)}
+    <button type="button" className="secondary" disabled={frames.length>=8 || nextAt>=1}
+      onClick={()=>edit('keyframes',[...frames,{at:nextAt}])}>Dodaj klatkę kluczową</button>
+    {motion && <button type="button" className="quiet" onClick={()=>update(null)}>Przywróć ruch szablonu</button>}
+  </details>
+}
+
 export default function SceneVisualFields({scene, api, change}) {
   const [preview,setPreview] = useState(null)
   const [error,setError] = useState('')
@@ -17,14 +57,20 @@ export default function SceneVisualFields({scene, api, change}) {
   const visual = scene.visual
   const bars = visual?.bars || []
   const label = visual ? catalog.templates[visual.template]?.label || 'Automatycznie' : 'Z rolki'
-  const version = JSON.stringify([visual,scene.text,scene.visualPrompt])
+  const version = JSON.stringify([visual,scene.text,scene.visualPrompt,scene.duration])
   const edit = (field,value) => change({...visual,[field]:value})
   const updateBar = (index,field,value) => edit('bars',bars.map((bar,i) => i===index ? {...bar,[field]:value} : bar))
+  const updateMotion = (layer,value) => {
+    const motion = {...visual.motion}
+    if(value) motion[layer] = value
+    else delete motion[layer]
+    edit('motion',motion)
+  }
 
   async function loadPreview() {
     setError(''); setLoading(true)
     try {
-      const request = {text:scene.text?.trim() || 'Przykładowa scena',duration:3,
+      const request = {text:scene.text?.trim() || 'Przykładowa scena',duration:Number(scene.duration) || 3,
         visualPrompt:scene.visualPrompt || '',visual}
       const result = await api('/api/reel/visual-preview',{method:'POST',body:JSON.stringify(request)})
       setPreview({...result,version})
@@ -44,6 +90,9 @@ export default function SceneVisualFields({scene, api, change}) {
       {Object.entries(catalog.templates).map(([id,template])=><option key={id} value={id}>{template.label}</option>)}
     </select></label>
     {visual && <>
+      <label>Renderer sceny<select value={visual.renderer || 'classic'} onChange={event=>edit('renderer',event.target.value)}>
+        {Object.entries(renderers).map(([key,title])=><option key={key} value={key}>{title}</option>)}
+      </select></label>
       <div className="two">{controls.map(([field,label,choices])=><label key={field}>{label}
         <select value={visual[field] || ''} onChange={event=>edit(field,event.target.value || null)}>
           <option value="">Z szablonu</option>
@@ -61,12 +110,28 @@ export default function SceneVisualFields({scene, api, change}) {
         <button type="button" className="secondary" disabled={bars.length>=5}
           onClick={()=>edit('bars',[...bars,{label:'',value:0}])}>Dodaj słupek</button>
       </details>
+      {visual.renderer && visual.renderer!=='classic' && <details>
+        <summary>Warstwy i klatki kluczowe</summary>
+        <label><input type="checkbox" checked={visual.safeZones ?? true}
+          onChange={event=>edit('safeZones',event.target.checked)}/> Bezpieczne strefy w pionie</label>
+        <label><input type="checkbox" checked={!!visual.counter}
+          onChange={event=>edit('counter',event.target.checked ? {value:100,label:'',suffix:''} : null)}/> Pokaż licznik</label>
+        {visual.counter && <div className="two">
+          {[['value','Wartość',7],['label','Etykieta',45],['suffix','Jednostka',8]].map(([key,title,max])=>
+            <label key={key}>{title}<input type={key==='value'?'number':'text'} maxLength={max}
+              min={key==='value'?-9999999:undefined} max={key==='value'?9999999:undefined}
+              value={visual.counter[key]} onChange={event=>edit('counter',
+                {...visual.counter,[key]:key==='value'?Number(event.target.value):event.target.value})}/></label>)}
+        </div>}
+        {Object.entries(layers).map(([id,title])=><LayerMotion key={id} label={title} motion={visual.motion?.[id]}
+          update={value=>updateMotion(id,value)}/>)}
+      </details>}
       <button type="button" className="secondary" disabled={loading} onClick={loadPreview}>
         {loading?'Wczytywanie…':'Podgląd animacji'}
       </button>
       {error && <p role="alert" className="error-text">{error}</p>}
       {preview?.version===version && <>
-        <p className="subtle">{catalog.templates[preview.template]?.label} · próbka bez mediów</p>
+        <p className="subtle">{catalog.templates[preview.template]?.label} · {renderers[preview.renderer]} · próbka bez mediów</p>
         <iframe title="Podgląd animacji sceny" className="scene-visual-preview" sandbox="allow-scripts"
           srcDoc={preview.html} width="216" height="384"/>
       </>}

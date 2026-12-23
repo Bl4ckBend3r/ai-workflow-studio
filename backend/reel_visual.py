@@ -3,6 +3,7 @@ import html
 import json
 from dataclasses import dataclass
 
+from backend import hyperframes_engine
 from backend.visual_engine import CATALOG
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ VISUAL_CSS = """
 """
 
 
-def visual_overlay(visual):
+def visual_overlay(visual, engine2=False):
     overlay = visual["overlay"]
     if overlay=="none":
         return ""
@@ -99,13 +100,15 @@ def visual_overlay(visual):
                 for bar in visual["bars"])
         else:
             body = "".join(f'<span><b style="--value:{value}%"></b></span>' for value in (45,72,56,86))
-    return f'<div class="ve-effect ve-{overlay}" aria-hidden="true">{body}</div>'
+    motion = f' data-motion="{"chart" if overlay=="bars" else "overlay"}"' if engine2 else ""
+    return f'<div class="ve-effect ve-{overlay}"{motion} aria-hidden="true">{body}</div>'
 
 
 def composition(scene, width, height, preset, subtitles, *, preview=False):
     bg, accent, ink = preset.colors
     font = preset.font
     visual = scene.get("visual")
+    engine2 = visual is not None and visual.get("renderer") == "hyperframes-2"
     template = visual["template"] if visual else ""
     if visual:
         bg, accent, ink = CATALOG["palettes"][visual["palette"]]["colors"]
@@ -114,6 +117,8 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
     for layer in scene["layers"]:
         start, end = layer["start"], layer["end"]
         timing = f'data-on="{start}" data-off="{end}"'
+        if engine2 and layer["role"] in {"image", "video", "text"}:
+            timing += f' data-motion="{"title" if layer["role"] == "text" else "media"}"'
         if layer["role"] == "image":
             media_parts.append(f'<img class="media layer" {timing} src="{layer["file"]}">')
         elif layer["role"] == "video":
@@ -145,30 +150,41 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
     security = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' if preview else ""
     playback = "requestAnimationFrame(function tick(t){seek((t/1000)%duration);requestAnimationFrame(tick)});" if preview else ""
     layout = f"ve ve-{template}" if visual else preset.layout
-    overlay = visual_overlay(visual) if visual else ""
+    overlay = visual_overlay(visual, engine2) if visual else ""
     easing = visual["easing"] if visual else "linear"
-    return f"""<!doctype html><meta charset="utf-8">{security}<style>{CSS}{VISUAL_CSS if visual else ''}</style>
+    content = "".join(text_parts + cues)
+    if engine2:
+        layout += " hf2"
+        safe = height > width and visual["safeZones"]
+        if safe:
+            layout += " hf2-safe"
+        counter = hyperframes_engine.counter_markup(visual["counter"])
+        content = f'<div class="hf2-content">{counter}{content}</div>'
+        if preview and safe:
+            content += '<div class="hf2-guide" aria-hidden="true"></div>'
+    return f"""<!doctype html><meta charset="utf-8">{security}<style>{CSS}{VISUAL_CSS if visual else ''}{hyperframes_engine.CSS if engine2 else ''}</style>
     <main class="{layout}" data-composition-id="root" data-start="0" data-duration="{duration}"
       data-width="{width}" data-height="{height}" style="width:{width}px;height:{height}px;
       --bg:{bg};--accent:{accent};--ink:{ink};--font:{font};--title:{round(min(width,height)*0.084)}px">
-    <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{''.join(text_parts)}{''.join(cues)}
+    <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{content}
     </main>
     <script>
     const nodes = [...document.querySelectorAll('.layer')], words = [...document.querySelectorAll('[data-word-start]')];
     const duration={duration}, camera={json.dumps(scene["camera"])}, motion={json.dumps(preset.motion)};
     const template={json.dumps(template)}, easing={json.dumps(easing)}, effect=document.querySelector('.ve-effect');
     const clamp=n=>Math.min(1,Math.max(0,n));
-    function ease(p){{
-      if(easing==='ease-in')return p*p;
-      if(easing==='ease-out')return 1-(1-p)**3;
-      if(easing==='ease-in-out')return p*p*(3-2*p);
-      if(easing==='back-out')return 1+2.7*(p-1)**3+1.7*(p-1)**2;
+    function ease(p,curve=easing){{
+      if(curve==='ease-in')return p*p;
+      if(curve==='ease-out')return 1-(1-p)**3;
+      if(curve==='ease-in-out')return p*p*(3-2*p);
+      if(curve==='back-out')return 1+2.7*(p-1)**3+1.7*(p-1)**2;
       return p;
     }}
+    {hyperframes_engine.timeline(visual) if engine2 else ''}
     let time=0;
     function seek(t){{
       time=t;
-      if(effect){{
+      if(effect && !{json.dumps(engine2)}){{
         effect.style.setProperty('--progress',ease(clamp(t/duration)));
         effect.style.setProperty('--intro',clamp(ease(clamp(t/(duration*.45)))));
       }}
@@ -176,6 +192,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
         const start=+el.dataset.on, end=+el.dataset.off;
         const progress=clamp((t-start)/(end-start)), p=ease(progress), intro=clamp(ease(clamp(progress*5)));
         el.style.visibility=t>=start&&t<end?'visible':'hidden';
+        if({json.dumps(engine2)})return;
         if(el.classList.contains('media')){{
           let scale=1, x=0;
           if(camera==='pan'){{scale=1.16;x=(p-.5)*12;}}
@@ -197,6 +214,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False):
           }} else if(template || motion==='rise')el.style.transform='translateY('+((1-intro)*55)+'%)';
         }}
       }});
+      {'seekLayers(t);' if engine2 else ''}
       words.forEach(el=>{{el.style.color=t>=+el.dataset.wordStart&&t<+el.dataset.wordEnd?'var(--accent)':'';}});
       return tl;
     }}
