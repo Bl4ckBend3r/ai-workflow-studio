@@ -136,6 +136,12 @@ Panel **Edytor sceny** na osi czasu zapisuje zmiany w Storyboardzie. Ustaw promp
 
 **Renderuj scenę** tworzy MP4 tylko dla wybranej sceny. Może użyć plików z ukończonego wykonania lub zaimportowanych mediów w nowym projekcie. **Regeneruj media sceny** wymaga wcześniejszego wykonania Generatora scen i potwierdzenia uruchomienia lokalnego ComfyUI. Pozostałe pliki są zachowane. Cofanie, ponawianie i przywracanie do 30 wersji sceny działa w bieżącej sesji edytora. Zapis projektu zachowuje bieżącą wersję.
 
+### Kontrola jakości
+
+Po renderze Smart Reel lub Produkcji rolki **Kontrola jakości** pokazuje problemy według scen i pozwala przejść do odpowiedniego czasu na osi. Raport JSON jest dostępny w **Rezultatach**. Błędy brakujących źródeł i niespójnych czasów pojawiają się również przy przerwanym wykonaniu.
+
+FFmpeg mierzy czarne klatki, nieruchome fragmenty scen z wideo i szczyty audio blisko 0 dBFS. Statyczny fragment wideo może być zamierzony. Kontrola tekstu szacuje przepełnienie i wyjście poza bezpieczną strefę na podstawie ustawień i osi. W Edytorze sceny można dopasować napisy lub ściszyć miks tej sceny. **Renderuj scenę** pozwala sprawdzić poprawkę z istniejącymi źródłami bez ponownego generowania rolek.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

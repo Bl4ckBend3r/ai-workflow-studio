@@ -3,7 +3,7 @@ import html
 import json
 from dataclasses import dataclass
 
-from backend import hyperframes_engine
+from backend import hyperframes_engine, reel_quality
 from backend.visual_engine import CATALOG
 
 @dataclass(frozen=True)
@@ -145,6 +145,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
                 copy = " ".join(f'<span class="ve-word">{word}</span>' for word in copy.split())
             text_parts.append(f'<div class="copy layer" {timing}>{copy}</div>')
     cues = []
+    caption_px, caption_pos, _, caption_fit = reel_quality.caption_metrics(scene,(width,height),subtitles)
     for cue in scene["captions"]:
         words = cue.get("words", [])
         content = html.escape(cue["text"])
@@ -154,9 +155,11 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
                 for w in words
             )
         style = (f"font-family:{subtitles.font};color:{subtitles.color};"
-                 f"font-size:{round(min(width,height)*subtitles.size/100)}px;"
+                 f"font-size:{caption_px}px;"
                  f"-webkit-text-stroke:{min(width,height)*subtitles.outline/100:g}px #000")
-        cues.append(f'<div class="subtitle layer {subtitles.position}" style="{style}" '
+        if caption_fit:
+            style += ";left:13%;right:13%;bottom:22%"
+        cues.append(f'<div class="subtitle layer {caption_pos}" style="{style}" '
                     f'data-on="{cue["start"]}" data-off="{cue["end"]}">{content}</div>')
     duration = scene["duration"]
     security = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' if preview else ""

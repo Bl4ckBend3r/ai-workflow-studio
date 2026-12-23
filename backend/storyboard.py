@@ -4,6 +4,7 @@ import re
 
 from pydantic import BaseModel, Field
 from backend.visual_engine import Options
+from backend.reel_quality import Fixes
 
 MAX_SCENES = 60
 MAX_SECONDS = 600
@@ -19,6 +20,7 @@ class Scene(BaseModel):
     mediaSource: str | None = Field(default=None, pattern=SCENE_ID)
     narration: str = Field(default="", max_length=500)
     variation: int = Field(default=0, ge=0, le=1000000)
+    qualityFixes: Fixes | None = None
     visual: Options | None = None
 
 
@@ -79,6 +81,8 @@ def build(board, text):
             entry["narration"] = scene.narration.strip()
         if scene.variation:
             entry["variation"] = scene.variation
+        if scene.qualityFixes and (fixes := scene.qualityFixes.model_dump(exclude_defaults=True)):
+            entry["qualityFixes"] = fixes
         if scene.visual is not None:
             entry["visual"] = scene.visual.model_dump(exclude_none=True,exclude_defaults=True)
         listed.append(entry)

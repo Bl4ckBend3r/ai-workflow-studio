@@ -36,7 +36,7 @@ function NumberField({label, value, onChange, min = 0, max = 600, step = 0.1, op
 }
 
 export default function ReelFields({value = {}, change, disabled, sources = [], board = [], boardUrl,
-                                    sceneActions, mediaVersions = [], historyStore}) {
+                                    sceneActions, mediaVersions = [], historyStore, quality}) {
   const [discovered,setDiscovered] = useState(null)
   const update = (key, next) => change({...value, [key]: next})
   const layers = value.placements || []
@@ -150,7 +150,7 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
         onChange={next=>update('placements',next)} renderInspector={layerInspector}
         sceneActions={sceneActions&&{...sceneActions,
           change:(index,scene,placements)=>sceneActions.change(index,scene,placements,scenes)}}
-        historyStore={historyStore}/>
+        historyStore={historyStore} quality={quality}/>
     </Suspense>
     <details>
       <summary>Parametry warstw</summary>

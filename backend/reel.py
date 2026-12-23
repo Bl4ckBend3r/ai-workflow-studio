@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_visual, remotion_adapter, storyboard, visual_engine
+from backend import acceleration, artifacts, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, check_cancelled, run_command
 
@@ -100,7 +100,14 @@ def timeline(board, clock=None):
         return scenes
     _, expected = storyboard.build(entries, "")
     if clock != expected:
-        raise ValueError("Storyboard i oś czasu mają różne sceny lub czasy")
+        tracks = clock.get("tracks") if isinstance(clock,dict) else None
+        clips = tracks[0].get("clips") if isinstance(tracks,list) and tracks and isinstance(tracks[0],dict) else None
+        clips = clips if isinstance(clips,list) else []
+        index = next((i for i,clip in enumerate(expected["tracks"][0]["clips"])
+                      if i>=len(clips) or clips[i]!=clip),0)
+        raise reel_quality.SceneIssue(scenes[index].id,index+1,"timing_error",
+            "Storyboard i oś czasu mają różne sceny lub czasy.",
+            "Ponownie przygotuj oś czasu ze zmienionego storyboardu.")
     return scenes
 
 
@@ -136,6 +143,17 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
     by_source, assigned, declared, descriptors = defaultdict(list), defaultdict(list), defaultdict(set), {}
     for _, item in inputs:
         by_source[item["node"]].append(item)
+
+    def problem(index, code, message):
+        action = ("Podepnij ponownie plik w edytorze sceny." if code=="missing_media" else
+                  "Sprawdź początek, koniec i przesunięcie klipu na osi.")
+        return reel_quality.SceneIssue(scenes[index-1].id or f"scene-{index:02}",index,code,message,action)
+
+    def source_file(index, item):
+        try:
+            return local_asset(root,item)
+        except (OSError,ValueError) as exc:
+            raise problem(index,"missing_media",f"Scena {index}: plik źródłowy jest niedostępny lub nieprawidłowy.") from exc
     for placement in settings.placements:
         if placement.scene > len(scenes):
             raise ValueError(f"Nie ma sceny {placement.scene}")
@@ -162,8 +180,9 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 scene_id = scenes[placement.scene-1].id
                 group = [item for item in group if item.get("metadata", {}).get("sceneId") == scene_id]
             if len(group) != 1:
-                raise ValueError(f"Scena {placement.scene}: podłącz jeden artefakt typu {placement.role} z bloku {placement.source}")
-            layer["path"] = local_asset(root, group[0])
+                raise problem(placement.scene,"missing_media",
+                              f"Scena {placement.scene}: podłącz jeden artefakt typu {placement.role} z bloku {placement.source}")
+            layer["path"] = source_file(placement.scene,group[0])
             layer["node"] = placement.source
             if placement.role == "graphic":
                 layer.update(role="image", graphic=True)
@@ -186,6 +205,8 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             if len(matches)==1:
                 item = matches[0]
                 entry = dict(entry,visualAsset=dict(node=item["node"],id=item["id"]))
+            else:
+                raise problem(i,"missing_media",f"Scena {i}: brak jednoznacznego przypisanego obrazu lub wideo.")
         for field in ("visualAsset","motionAsset"):
             ref = entry.get(field)
             if ref is None:
@@ -193,8 +214,8 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             item = visuals.get((ref.get("node"), ref.get("id"))) if isinstance(ref, dict) and all(
                 isinstance(ref.get(k), str) for k in ("node","id")) else None
             if not item or (field=="motionAsset" and item["type"]!="video"):
-                raise ValueError(f"Scena {entry['id']}: połącz port obrazu lub wideo Generatora scen")
-            path = local_asset(root, item)
+                raise problem(i,"missing_media",f"Scena {entry['id']}: połącz port obrazu lub wideo Generatora scen")
+            path = source_file(i,item)
             layer = dict(role=item["type"], start=0, end=None, offset=0, gain=1,
                          fadeIn=0, fadeOut=0, path=path, node=item["node"])
             if item["type"]=="video":
@@ -230,18 +251,20 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             start, end = layer["start"], layer["end"]
             natural = layer.get("length")
             if natural is not None and layer["offset"] >= natural:
-                raise ValueError(f"Scena {i}: przesunięcie przekracza długość pliku")
+                raise problem(i,"timing_error",f"Scena {i}: przesunięcie przekracza długość pliku")
             if end is None:
                 end = duration if natural is None else min(duration, start + natural - layer["offset"])
             if not start < end <= duration + 1e-8:
-                raise ValueError(f"Scena {i}: warstwa wykracza poza czas sceny")
+                raise problem(i,"timing_error",f"Scena {i}: warstwa wykracza poza czas sceny")
             if natural is not None and end-start > natural-layer["offset"]+0.001:
-                raise ValueError(f"Scena {i}: warstwa jest dłuższa niż nagranie")
+                raise problem(i,"timing_error",f"Scena {i}: warstwa jest dłuższa niż nagranie")
             if layer["fadeIn"] + layer["fadeOut"] > end-start + 1e-8:
-                raise ValueError(f"Scena {i}: zanikanie jest dłuższe niż warstwa")
+                raise problem(i,"timing_error",f"Scena {i}: zanikanie jest dłuższe niż warstwa")
             layer["end"] = end
             if layer["role"] == "voice":
                 layer["gain"] *= settings.voiceGain
+            if scene.qualityFixes and layer["role"] in {"voice","music","effect"}:
+                layer["gain"] *= scene.qualityFixes.audioGain
             if layer["role"] == "caption":
                 captions.append(dict(start=start, end=end, text=layer["text"]))
             elif layer["role"] == "subtitles":
@@ -272,6 +295,8 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
         compiled = dict(scene=i,id=scene.id or f"scene-{i:02}",duration=duration,frames=frames,camera=camera,
                         captions=sorted(captions,key=lambda cue:cue["start"]),
                         layers=sorted(final_layers,key=lambda layer: bool(layer.get("graphic"))))
+        if scene.qualityFixes and scene.qualityFixes.captionFit:
+            compiled["qcCaptionFit"] = True
         if scene.visual is not None:
             visual = visual_engine.resolve(scene.visual,scene.text,scene.visualPrompt)
             transition = visual.pop("transition")
@@ -308,6 +333,8 @@ def scene_key(scene, settings, versions, known):
         config["tools"].pop("browser", None)
     elif scene.get("renderMode") == "remotion":
         config.update(renderer="remotion", remotion=versions.get("remotion"))
+    if scene.get("qcCaptionFit"):
+        config["qcCaptionFit"] = True
     if "visual" in scene:
         controls = scene["visual"]
         config["visual"] = dict(controls,colors=visual_engine.CATALOG["palettes"][controls["palette"]]["colors"],
@@ -585,7 +612,14 @@ def render(settings, received, root, folder, *, selected=None):
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking)
     encoding = assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
     duration = sum(s["duration"] for s in compiled)
-    info = verify_video(folder/"video.mp4",tools["ffprobe"],settings,duration,audio is not None)
+    try:
+        info = verify_video(folder/"video.mp4",tools["ffprobe"],settings,duration,audio is not None)
+    except ValueError as exc:
+        last = compiled[-1]
+        raise reel_quality.SceneIssue(last["id"],last["scene"],"timing_error",str(exc),
+                                     "Sprawdź ustawienia FPS i długości końcowej sceny.") from exc
+    info["qualityReport"] = reel_quality.analyze(folder/"video.mp4",compiled,dimensions(settings),
+                                                settings.captionStyle,settings.fps,info,tools["ffmpeg"])
     info.update(**encoding,cacheHits=hits,scenes=len(compiled),quality="preview" if settings.resolution==360 else "final")
     clips, start = [], 0
     for scene in compiled:
@@ -604,7 +638,9 @@ def render(settings, received, root, folder, *, selected=None):
     info["rendererFallbacks"] = sum("renderFallback" in clip for clip in clips)
     chart_path = folder/"reel-timeline.json"
     chart_path.write_text(json.dumps(chart,ensure_ascii=False,indent=2),encoding="utf-8")
-    outputs = [(chart_path,"timeline",None)]
+    quality_path = folder/"quality-report.json"
+    quality_path.write_text(json.dumps(info["qualityReport"],ensure_ascii=False,indent=2),encoding="utf-8")
+    outputs = [(chart_path,"timeline",None),(quality_path,"json",None)]
     width, height = dimensions(settings)
     for scene, clip in zip(compiled, clips):
         if scene.get("visual", {}).get("renderer") in {"hyperframes-2", "remotion", "ffmpeg"} or clip["renderer"] == "ffmpeg":

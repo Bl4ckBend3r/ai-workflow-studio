@@ -1,19 +1,25 @@
 import React, {useState} from 'react'
 import SceneVisualFields from './SceneVisualFields'
+import QualityReport from './QualityReport'
 
-export default function SceneEditor({scene,sources,change,add,history,undo,redo,restore,actions,disabled}) {
+export default function SceneEditor({scene,sources,change,add,history,undo,redo,restore,actions,disabled,quality}) {
   const [version,setVersion] = useState('')
   const [error,setError] = useState('')
   const [progress,setProgress] = useState('')
   const [preview,setPreview] = useState(null)
+  const [checked,setChecked] = useState(null)
   async function run(type) {
     setError(''); setProgress(type==='render'?'Renderowanie sceny…':'Regenerowanie mediów sceny…')
     try {
       const output = await actions[type](scene)
-      if(type==='render') setPreview(output)
+      if(type==='render') {
+        setPreview(output)
+        setChecked(output.metadata?.qualityReport || null)
+      }
       else if(output.variation!==scene.variation) change({...scene,variation:output.variation})
     } catch (error) {
       setError(error.message)
+      if(error.qualityReport) setChecked(error.qualityReport)
     } finally {setProgress('')}
   }
   const edit = (name,value)=>{
@@ -21,6 +27,13 @@ export default function SceneEditor({scene,sources,change,add,history,undo,redo,
     try { change({...scene,[name]:value}) } catch(error) { setError(error.message) }
   }
   const locked = disabled||!!progress
+  function fix(code) {
+    const current = scene.qualityFixes || {}
+    if(code==='fit_captions') edit('qualityFixes',{...current,captionFit:true})
+    if(code==='lower_audio') edit('qualityFixes',{...current,
+      audioGain:Math.max(.25,Math.round((current.audioGain??1)*.8*100)/100)})
+    setChecked(null)
+  }
   const media = sources.filter(source=>source.kind!=='scene_generator'&&
     (source.types.includes('image')||source.types.includes('video')))
   return <details className="scene-editor" open>
@@ -68,6 +81,7 @@ export default function SceneEditor({scene,sources,change,add,history,undo,redo,
     </fieldset>
     {progress&&<p role="status">{progress}</p>}
     {error&&<p className="error-text" role="alert">{error}</p>}
+    <QualityReport report={checked || quality} fix={locked?null:fix}/>
     {preview&&<video className="scene-editor-render" controls src={preview.url} preload="metadata"/>}
   </details>
 }

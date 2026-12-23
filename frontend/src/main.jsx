@@ -379,7 +379,11 @@ function App(){
   for(let i=0;i<1200;i++){
    const state=await api('/api/runs/'+id)
    if(state.status==='done')return state
-   if(['failed','cancelled','waiting'].includes(state.status))throw Error(state.error||'Etap nie został ukończony')
+   if(['failed','cancelled','waiting'].includes(state.status)){
+    const failure=Error(state.error||'Etap nie został ukończony')
+    failure.qualityReport=Object.values(state.steps).find(step=>step.qualityReport)?.qualityReport
+    throw failure
+   }
    await new Promise(resolve=>setTimeout(resolve,1000))
   }
   throw Error('Przekroczono czas oczekiwania. Sprawdź Historię.')
@@ -463,7 +467,8 @@ function App(){
  <option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU · CUDA</option>
  </select></label>}{selectedNode.data.kind==='reel'&&<React.Suspense fallback={<p className="subtle">Wczytywanie ustawień rolki…</p>}><ReelFields key={selectedNode.id} value={selectedNode.data.reel}
  change={v=>change('reel',v)} disabled={!!active} sources={reelMedia} board={reelBoard} boardUrl={reelBoardUrl}
- sceneActions={sceneActions} mediaVersions={versions} historyStore={sceneHistory.current}/></React.Suspense>}
+ sceneActions={sceneActions} mediaVersions={versions} historyStore={sceneHistory.current}
+ quality={run?.steps?.[selectedNode.id]?.qualityReport||run?.steps?.[selectedNode.id]?.result?.metadata?.qualityReport}/></React.Suspense>}
  {selectedNode.data.kind==='scene_generator'&&<>
  <p className="subtle">Podłącz storyboard przez JSON i przypisane media do odpowiednich portów. Do Produkcji rolki podłącz oś czasu oraz obraz lub wideo.</p>
  <label>Wspólny styl<textarea rows={2} maxLength={900} disabled={!!active} value={selectedNode.data.sceneGenerator?.style||''}

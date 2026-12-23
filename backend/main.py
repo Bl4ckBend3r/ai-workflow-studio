@@ -1,7 +1,7 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, reel_visual, remotion_adapter, scene_generator, storyboard, visual_engine
+from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, reel_quality, reel_visual, remotion_adapter, scene_generator, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -865,8 +865,11 @@ def advance(run_id: str):
                 engines = metadata.get("sceneRenderers", [])
                 names = {"classic":"HyperFrames","hyperframes-2":"HyperFrames","remotion":"Remotion","ffmpeg":"FFmpeg"}
                 label = " + ".join(dict.fromkeys(names[engine] for engine in engines)) or "HyperFrames"
+                counts = metadata.get("qualityReport",{}).get("counts",{})
+                warnings = counts.get("warning",0)+counts.get("error",0)
+                qc = f" · kontrola jakości: {warnings} uwag" if counts else ""
                 result = dict(text="", filename="video.mp4", metadata=metadata,
-                              note=f"{label} · {metadata['scenes']} scen · {metadata['cacheHits']} z cache{fallback}")
+                              note=f"{label} · {metadata['scenes']} scen · {metadata['cacheHits']} z cache{fallback}{qc}")
             else: result = {"text":previous,"note":"Zebrano tekst"}
             if run["mode"] == "execute":
                 folder = DATA / "runs" / run_id / nid
@@ -895,7 +898,10 @@ def advance(run_id: str):
             if run["status"]=="cancelled": return
             run["status"] = "failed"; run["error"] = str(e)[:2500]
             if run["position"] < len(run["order"]):
-                run["steps"].setdefault(run["order"][run["position"]],{}).update(state="failed",error=run["error"])
+                step = run["steps"].setdefault(run["order"][run["position"]],{})
+                step.update(state="failed",error=run["error"])
+                if isinstance(e,reel_quality.SceneIssue):
+                    step["qualityReport"] = e.quality_report
 
             checkpoint(run)
     finally:

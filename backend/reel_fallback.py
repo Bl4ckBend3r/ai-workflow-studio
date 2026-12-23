@@ -1,6 +1,7 @@
 """Local FFmpeg scene fallback. Input text is read from data files."""
 import textwrap
 
+from backend import reel_quality
 from backend.processes import run_command
 
 
@@ -29,13 +30,14 @@ def render(scene, folder, ffmpeg, size, fps, preset, subtitles):
         previous = f"base{i}"
     titles = [(layer, False) for layer in scene["layers"] if layer["role"] == "text"]
     titles += [(cue, True) for cue in scene["captions"]]
+    caption_px, caption_pos, _, caption_fit = reel_quality.caption_metrics(scene,(width,height),subtitles)
     for i, (layer, caption) in enumerate(titles):
-        size = max(10, round(min(width,height)*(subtitles.size/100 if caption else .065)))
+        size = caption_px if caption and caption_fit else max(10,caption_px if caption else round(min(width,height)*.065))
         color = subtitles.color if caption else preset.colors[2]
         safe = scene.get("visual", {}).get("safeZones", False) and height > width
-        top, bottom = (.12,.21) if safe else (.07,.10)
+        top, bottom = (.12,.22) if safe or caption_fit else (.07,.10)
         positions = {"bottom":f"h-th-h*{bottom}", "center":"(h-th)/2", "top":f"h*{top}"}
-        y = positions[subtitles.position] if caption else "h*.65-th/2"
+        y = positions[caption_pos] if caption else "h*.65-th/2"
         filename = f"label-{i}.txt"
         line_width = max(8,int(width*.79/(size*.65)))
         wrapped = "\n".join(textwrap.fill(line, width=line_width) for line in layer["text"].splitlines())

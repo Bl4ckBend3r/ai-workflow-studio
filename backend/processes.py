@@ -41,13 +41,14 @@ def stop_process(process):
 
 
 def run_command(args: list[str], cwd: Path, *, timeout: int,
-                stdin: str | None = None, env: dict[str, str] | None = None) -> str:
+                stdin: str | None = None, env: dict[str, str] | None = None,
+                merge_output: bool = False) -> str:
     check_cancelled()
     deadline = time.monotonic() + timeout
     with subprocess.Popen(
         args, cwd=cwd, env=env, shell=False, encoding="utf-8", errors="replace",
         stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge_output else subprocess.PIPE,
         start_new_session=os.name != "nt",
     ) as process:
         try:

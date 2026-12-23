@@ -1,6 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react'
 import TimelinePreview from './TimelinePreview'
 import SceneEditor from './SceneEditor'
+import QualityReport from './QualityReport'
 import {layerAsset,layerEnd,moveLayer,restoreSceneLayers,splitLayer,storyboardMedia} from './timeline.mjs'
 
 const tracks = [
@@ -15,7 +16,7 @@ const timecode = time => {
     (ms%60000/1000).toFixed(3).padStart(6,'0')
 }
 
-export default function TimelineEditor({settings,board,sources,onChange,renderInspector,disabled,sceneActions,historyStore}) {
+export default function TimelineEditor({settings,board,sources,onChange,renderInspector,disabled,sceneActions,historyStore,quality}) {
   const dialog = useRef(null)
   const drag = useRef(null)
   const clock = useRef(0)
@@ -71,6 +72,10 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
   const order = group.findIndex(item=>item.index===selected)
   const inherited = entries.some(({layer})=>layer.role==='image'||layer.role==='video') ? [] : storyboardMedia(scene,sources)
   const seek = t=>{ clock.current = t; setTime(t) }
+  const row = quality?.scenes.find(item=>item.scene===scene?.id ||
+    (!scene?.id&&item.scene===`scene-${String(sceneNumber).padStart(2,'0')}`))
+  const sceneQuality = row&&{scenes:[row],counts:Object.fromEntries(['error','warning','info'].map(level=>
+    [level,row.findings.filter(note=>note.severity===level).length]))}
 
   useEffect(()=>{
     if(!playing) return
@@ -88,6 +93,15 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
 
   function chooseScene(number) {
     setScene(number); setSelected(null); setPlaying(false); seek(0)
+  }
+  function jumpToScene(row, timestamp) {
+    const position = board.findIndex(item=>item.id===row.scene)
+    const number = position>=0 ? position+1 : row.index
+    if(!board[number-1]) return
+    chooseScene(number)
+    seek(Math.min(timestamp,sceneTime(board[number-1])))
+    setOpen(true)
+    dialog.current.showModal()
   }
   function add(role) {
     setSelected(placements.length)
@@ -136,6 +150,7 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
     <button type="button" className="secondary" disabled={disabled||!board.length}
       onClick={()=>{chooseScene(1); setOpen(true); dialog.current.showModal()}}>Otwórz oś czasu</button>
     {!board.length&&<p className="subtle">Podłącz Storyboard z wpisanymi scenami lub wykonaj workflow, aby wczytać wygenerowaną oś.</p>}
+    <QualityReport report={quality} navigate={board.length?jumpToScene:null}/>
     <dialog ref={dialog} className="timeline-dialog" aria-label="Edytor osi czasu"
       onClose={()=>{setOpen(false);setPlaying(false);finish(false)}}>
       {open&&<>
@@ -154,7 +169,7 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
           </div>
           <section aria-label="Ustawienia klipu" className="timeline-inspector">
             {scene&&sceneActions&&<SceneEditor key={historyKey} scene={scene} sources={sources} change={updateScene}
-              add={add} history={history} disabled={disabled}
+              add={add} history={history} disabled={disabled} quality={sceneQuality}
               actions={{...sceneActions,render:sceneActions.render&&(()=>sceneActions.render(sceneNumber,scene)),
                 regenerate:sceneActions.regenerate?.(scene)}}
               undo={()=>versionFrom(history.past.at(-1),history.past.slice(0,-1),[snapshot(),...history.future])}

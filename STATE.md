@@ -70,3 +70,5 @@ Timeline Editor 1.0 w Produkcji rolki. Edycja sześciu ścieżek korzysta z istn
 Próbka HyperFrames z obrazem, wideo, grafiką, napisami i dźwiękiem zachowała 66 klatek w 2,75 s (H.264/AAC, 360 × 640, 24 FPS). Zweryfikowano zmianę czasu SRT i użycie cache drugiej sceny po edycji pierwszej.
 
 Scene Editor 1.0 synchronizuje storyboard, klipy i historię sesji. Obsługuje podgląd, transformacje i klatki kluczowe warstw, lokalną regenerację oraz render jednej sceny. Próbka HyperFrames zachowała 30 klatek w 1,25 s. Sprawdzono ruch na klatkach, czas napisu i trafienie w cache. Regenerację sprawdzono na mocku ComfyUI.
+
+Quality Control Engine 1.0 dodaje raporty scen, nawigację oraz lokalne poprawki napisów i głośności. Jedna próbka FFmpeg/FFprobe potwierdziła alarmy czarnych i zamrożonych klatek, szczytów audio i napisów. Ruchomy fragment nie zgłosił zamrożenia. Położenie tekstu jest szacowane. Brak plików i błędy osi sprawdzono testami celowanymi.

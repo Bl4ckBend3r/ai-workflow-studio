@@ -32,7 +32,8 @@ export default function TimelinePreview({scene,layers,sources,time,duration,play
   const active = layers.flatMap((layer,i)=>{
     const file = layerAsset(layer,sources,scene)
     const end = layerEnd(layer,duration,file?.duration)
-    return !layer.muted && time>=layer.start && time<end ? [{layer:{...layer,end},file,i}] : []
+    const gain = (layer.gain ?? 1)*(scene?.qualityFixes?.audioGain ?? 1)
+    return !layer.muted && time>=layer.start && time<end ? [{layer:{...layer,end,gain},file,i}] : []
   })
   const srtUrls = [...new Set(layers.filter(x=>x.role==='subtitles'&&!x.muted)
     .map(x=>layerAsset(x,sources,scene)?.url).filter(Boolean))].sort().join('\n')
@@ -71,7 +72,7 @@ export default function TimelinePreview({scene,layers,sources,time,duration,play
     {titles.map(({layer,i})=><div key={i} className="timeline-title"
       style={layerPose(layer,time,layer.end)}>{layer.text}</div>)}
     {settings.subtitles!==false&&cues.filter(Boolean).length>0&&<div className="timeline-captions"
-      data-position={settings.captionStyle?.position || 'bottom'}
+      data-position={scene?.qualityFixes?.captionFit ? 'safe' : settings.captionStyle?.position || 'bottom'}
       style={{color:settings.captionStyle?.color,fontFamily:settings.captionStyle?.font}}>
       {cues.filter(Boolean).join('\n')}</div>}
     {active.filter(x=>x.file?.type==='audio').map(({file,layer,i})=>
