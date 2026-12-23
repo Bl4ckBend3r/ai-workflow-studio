@@ -96,6 +96,12 @@ Wybierz Wan 2.2 TI2V 5B lub LTX-Video 2B 0.9.5 i wpisz prompt. Możesz też pod�
 
 Preset **Oszczędny VRAM**, sprawdzanie lokalnych modeli, wspólna kolejka i podgląd działają tak samo jak w Image-to-Video. Port **Wideo** przekazuje MP4 do warstwy w **Produkcji rolki**. Po podmianie wag pod tą samą nazwą wyczyść cache Text-to-Video.
 
+### Smart Reel
+
+W **Kreatorze filmów** wybierz **Fast** (SDXL i animacja proceduralna), **Quality** (SDXL i wybrane klipy LTX) albo **Premium** (SDXL i wybrane klipy Wan). **Zaplanuj Smart Reel** po zatwierdzeniu wysyła temat do agenta w jednym żądaniu. **Użyj wpisanych scen** korzysta z lokalnego szkicu. W edytorze można zmienić storyboard, prompty i czasy scen przed akceptacją.
+
+Generator najpierw przygotowuje obrazy SDXL we wspólnym stylu, następnie generuje maksymalnie dwa wybrane klipy. Wykonuje zadania GPU kolejno i sprawdza wolny VRAM przed inferencją. Wagi są zwalniane przy zmianie modelu lub niedoborze pamięci, jeśli kolejka ComfyUI jest pusta. Trafienia w cache nie uruchamiają GPU. Klipy nakładają się na obrazy scen bez zmiany ich czasu. Po błędzie klipu Reel automatycznie animuje obraz proceduralnie, a generator pokazuje powód.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

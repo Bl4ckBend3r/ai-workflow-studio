@@ -143,13 +143,7 @@ def build(settings, files, source, prefix):
     return graph
 
 
-def check_server(client, model, settings, files, graph):
-    estimated = settings.estimated_gib(model)
-    free = model_manager.available_vram({"devices":client.devices()})
-    if free is None:
-        raise ValueError(f"ComfyUI nie zgłasza wolnego VRAM GPU. Szacunek dla ustawień: {estimated} GiB")
-    if free < estimated * model_manager.GIB:
-        raise ValueError(f"Wolny VRAM: {free/model_manager.GIB:.1f} GiB. Szacunek: {estimated} GiB. Zmniejsz rozdzielczość, FPS lub czas.")
+def check_server(client, settings, files, graph):
     resolved = {}
     for folder, filename in files.items():
         check_cancelled()
@@ -186,7 +180,7 @@ def inspect_video(path, settings):
     return info
 
 
-def generate(settings, client, root, folder, item, progress):
+def generate(settings, client, root, folder, item, progress, *, release_retained=False, filename="video.mp4"):
     task = "text_to_video" if item is None else "image_to_video"
     label = "Text-to-Video" if item is None else "Image-to-Video"
     if not settings.model or not settings.prompt:
@@ -212,7 +206,7 @@ def generate(settings, client, root, folder, item, progress):
     key = hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     cache = root/"cache"/("comfyui-i2v" if image is not None else "comfyui-t2v")
     cache.mkdir(parents=True,exist_ok=True)
-    target, output = cache/(key+".mp4"), folder/"video.mp4"
+    target, output = cache/(key+".mp4"), folder/filename
     lock = comfyui.CACHE_LOCKS[int(key[:2],16)%len(comfyui.CACHE_LOCKS)]
     with comfyui.generation_lock(lock,progress,"cache_wait"):
         if target.is_file() and target.resolve()==target and target.stat().st_size <= VIDEO_LIMIT:
@@ -223,17 +217,18 @@ def generate(settings, client, root, folder, item, progress):
             else:
                 shutil.copyfile(target,output)
                 return dict(info,cacheHit=True)
-        with comfyui.generation_lock(comfyui.GPU_LOCK,progress,"gpu_wait"):
+        with comfyui.gpu_job(client,model.filename,progress,minimum=settings.estimated_gib(model),
+                            release_retained=release_retained):
             progress("checking",None)
-            files = check_server(client,model,settings,files,template)
+            files = check_server(client,settings,files,template)
             check_cancelled()
-            filename = None
+            source_filename = None
             if image is not None:
                 progress("upload",None)
-                filename = client.upload_image(image_bytes,image.suffix[1:])
+                source_filename = client.upload_image(image_bytes,image.suffix[1:])
             job_id = uuid.uuid4()
             prefix = "studio_video_"+job_id.hex
-            graph = build(settings,files,filename,prefix)
+            graph = build(settings,files,source_filename,prefix)
             with client.job(graph,str(job_id),progress,timeout=1800) as result:
                 progress("download",None)
                 raw = client.output_file(result,prefix,OUTPUT,"webm",VIDEO_LIMIT,timeout=60)

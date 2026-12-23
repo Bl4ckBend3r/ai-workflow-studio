@@ -21,6 +21,8 @@ DEFAULT = "http://127.0.0.1:8188"
 PNG_LIMIT = 32 * 1024**2
 CACHE_LOCKS = [threading.Lock() for _ in range(32)]
 GPU_LOCK = threading.Lock()
+GPU_MODELS = {}
+GIB = 2**30
 OUTPUT = "7"
 DEFAULT_SAMPLER = "euler"
 
@@ -301,6 +303,12 @@ def memory(value):
     return value if type(value) is int and 0 <= value <= 2**53-1 else None
 
 
+def available_vram(status):
+    return max((gpu["freeBytes"] for gpu in status.get("devices",[])
+                if gpu.get("type") in ("cuda","hip","xpu") and memory(gpu.get("freeBytes")) is not None),
+               default=None)
+
+
 def queue_ids(queue):
     if not isinstance(queue,list):
         return []
@@ -339,7 +347,40 @@ def generation_lock(lock, progress, phase):
         lock.release()
 
 
-def generate(settings, client, folder, cache, progress, *, filename="image.png"):
+@contextmanager
+def gpu_job(client, model, progress, *, minimum=None, release_retained=False):
+    with generation_lock(GPU_LOCK, progress, "gpu_wait"):
+        if minimum is not None:
+            progress("checking_vram",None)
+            free = available_vram({"devices":client.devices()})
+            previous = GPU_MODELS.get(client.origin)
+            if release_retained and (previous not in (None, model) or (free is not None and free<minimum*GIB)):
+                queue = client.json("GET","/queue")
+                if any(not isinstance(queue.get(key),list) or queue[key]
+                       for key in ("queue_running","queue_pending")):
+                    raise ComfyError("Kolejka ComfyUI jest zajęta. Zwolnienie VRAM wymaga pustej kolejki.")
+                check_cancelled()
+                progress("releasing_vram",None)
+                client.request("POST","/free",{"unload_models":True,"free_memory":True})
+                GPU_MODELS.pop(client.origin,None)
+                # ComfyUI handles the release flag asynchronously on its idle worker.
+                time.sleep(1)
+                deadline = time.monotonic()+15
+                while True:
+                    check_cancelled()
+                    free = available_vram({"devices":client.devices()})
+                    if free is None or free>=minimum*GIB or time.monotonic()>=deadline:
+                        break
+                    time.sleep(.25)
+            if free is None:
+                raise ValueError(f"ComfyUI nie zgłasza wolnego VRAM GPU. Szacunek: {minimum} GiB")
+            if free<minimum*GIB:
+                raise ValueError(f"Wolny VRAM: {free/GIB:.1f} GiB. Szacunek: {minimum} GiB. Zmniejsz rozdzielczość, FPS lub czas.")
+        GPU_MODELS[client.origin] = model
+        yield
+
+
+def generate(settings, client, folder, cache, progress, *, filename="image.png", minimum_vram=None):
     if not settings.prompt or not settings.model:
         raise ValueError("Text-to-Image wymaga promptu i wybranego modelu")
     key = hashlib.sha256(json.dumps([client.origin,workflow(settings,"studio")],sort_keys=True).encode()).hexdigest()
@@ -357,7 +398,7 @@ def generate(settings, client, folder, cache, progress, *, filename="image.png")
             else:
                 write_png(output,data)
                 return True
-        with generation_lock(GPU_LOCK, progress, "gpu_wait"):
+        with gpu_job(client,settings.model,progress,minimum=minimum_vram,release_retained=minimum_vram is not None):
             infer(settings, client, target, output, progress)
         return False
 

@@ -66,6 +66,8 @@ function Board({board,disabled,change,sources}){
  </select></label>
  {!x.mediaSource&&<label>Prompt wizualny<textarea rows={2} maxLength={3000} value={x.visualPrompt||''}
   onChange={e=>set(i,'visualPrompt',e.target.value)}/></label>}
+ {!x.mediaSource&&<label>Prompt ruchu · Smart Reel<textarea rows={2} maxLength={1500} value={x.motionPrompt||''}
+  onChange={e=>set(i,'motionPrompt',e.target.value)}/></label>}
  </details>
  <div className="board-row"><label>Sekundy<input type="number" min="0.5" max="60" step="0.1" value={x.duration} onChange={e=>set(i,'duration',e.target.value===''?'':+e.target.value)}/></label>
  <button type="button" className="quiet danger" title={'Usuń scenę '+(i+1)} onClick={()=>change(board.filter((_,j)=>j!==i))}><Trash2 size={15}/></button></div></fieldset>)}
@@ -94,19 +96,48 @@ function FilmFields({data,change,disabled}){
 }
 function Wizard({load,tools,active}){
  const [data,set]=useState(preset),[topic,title]=useState('Poranek')
+ const [production,setProduction]=useState('fast'),[provider,pick]=useState('codex')
+ const [planning,setPlanning]=useState(false),[error,setError]=useState('')
  const missing=['hyperframes','node','ffmpeg','ffprobe'].filter(k=>!tools.some(t=>t.name===k&&t.installed))
- const valid=topic.trim()&&data.text.trim().split('\n').length===data.scenes&&data.text.trim().split('\n').every(l=>l.trim()&&l.length<=90)&&data.duration>=data.scenes
+ const validSetup=topic.trim()&&Number.isInteger(data.scenes)&&data.scenes>=1&&data.scenes<=12&&Number.isInteger(data.duration)&&data.duration>=data.scenes&&data.duration<=60
+ const valid=validSetup&&data.text.trim().split('\n').length===data.scenes&&data.text.trim().split('\n').every(l=>l.trim()&&l.length<=90)
  function open(e){
   e.preventDefault()
   const nodes=[{kind:'brief',label:'Temat filmu',text:topic},{kind:'approval',label:'Akceptacja scen'},{kind:'video',label:'Render HyperFrames',...data},{kind:'output',label:'Wynik'}].map((data,i)=>({id:'s'+i,position:{x:i*270,y:80},data}))
   load({name:topic,id:null,workflow:{nodes,edges:nodes.slice(1).map((n,i)=>edge('s'+i,n.id))}})
  }
- function openReel(){
-  const nodes=[{kind:'storyboard',label:'Scenariusz i czasy scen',board:data.text.trim().split('\n').map(text=>({text,duration:Math.round(data.duration/data.scenes*1000)/1000}))},
-   {kind:'approval',label:'Akceptacja storyboardu'},{kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,voice:data.voice||'none'}},
+ function openReel(plan){
+  const frames=data.duration*data.fps, base=Math.floor(frames/data.scenes)
+  const scenes=plan.scenes.map((scene,i)=>({...scene,id:`scene-${i+1}`,
+   duration:Math.floor((base+(i<frames%data.scenes?1:0))*1000/data.fps)/1000}))
+  if(production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
+   scenes[Math.floor(scenes.length/2)].motionPrompt='Slow camera push, subtle movement, keep the same subject and lighting'
+  }
+  const nodes=[{kind:'storyboard',label:'Scenariusz i czasy scen',board:scenes},
+   {kind:'approval',label:'Akceptacja storyboardu'},
+   {kind:'scene_generator',label:'Sceny Smart Reel',sceneGenerator:{style:plan.style,production},comfy:{
+    model:'sd_xl_base_1.0.safetensors',width:data.format==='9:16'?768:1024,height:data.format==='16:9'?768:1024,
+    steps:25,cfg:7,sampler:'euler'}},
+   {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
+    voice:data.voice||'none',syncNarration:false,camera:'ken-burns'}},
    {kind:'output',label:'Plik MP4'}].map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))
-  const edges=[edge('reel0','reel1','timeline','any'),edge('reel1','reel2','any','timeline'),edge('reel2','reel3','video','any')]
+  const edges=[edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json'),
+   edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'),
+   ...(production==='fast'?[]:[edge('reel2','reel3','video','video')]),edge('reel3','reel4','video','any')]
   load({name:topic,id:null,workflow:{nodes,edges}})
+ }
+ async function planReel(){
+  if(!window.confirm('Przesłać temat do '+provider+' w jednym żądaniu? CLI użyje Twojej konfiguracji i może naliczyć opłatę.'))return
+  setPlanning(true);setError('')
+  try{
+   const plan=await api('/api/reel/plan',{method:'POST',body:JSON.stringify({provider,
+    brief:`${topic.trim()} · styl ${data.style}`,scenes:data.scenes,consent:true})})
+   openReel(plan)
+  }catch(error){setError(error.message)}finally{setPlanning(false)}
+ }
+ function manualReel(){
+  const style=data.style==='Noc'?'Consistent cinematic night lighting and muted blue palette':'Consistent soft sunrise lighting and warm golden palette'
+  openReel({style,scenes:data.text.trim().split('\n').map(text=>({text:text.trim(),visualPrompt:`${topic.trim()}. ${text.trim()}`}))})
  }
  return <section className="page"><h1>Kreator filmów</h1><form className="wizard" onSubmit={open}>
  <div className="tool-card"><label>Temat filmu<input required maxLength={100} value={topic} onChange={e=>title(e.target.value)}/></label>
@@ -115,8 +146,16 @@ function Wizard({load,tools,active}){
  <h2>HyperFrames</h2><p>{missing.length?'Brakuje w PATH · '+missing.join(', '):'Wykryto CLI. Render wymaga lokalnego Chrome i HYPERFRAMES_BROWSER_PATH.'}</p>
  <p>HyperFrames: 2D, Motion Graphics, typografia, infografika, paralaksa 2.5D i izometria. Modelowanie 3D i sceny AI wymagają dodatkowych silników.</p>
  {!valid&&<p className="error-text">Sprawdź temat, liczbę i długość linii oraz minimum sekundę na scenę.</p>}
- <button disabled={!valid||active} className="primary">Otwórz w edytorze <ArrowRight size={16}/></button>
- <button type="button" className="secondary reel-start" disabled={!valid||active} onClick={openReel}>Utwórz rolkę 0.3</button></div></form></section>
+ <fieldset className="film" disabled={planning||!!active}><legend>Smart Reel</legend>
+ <label>Preset<select value={production} onChange={e=>setProduction(e.target.value)}>
+ <option value="fast">Fast · SDXL i animacja proceduralna</option>
+ <option value="quality">Quality · SDXL i wybrane klipy LTX</option>
+ <option value="premium">Premium · SDXL i wybrane klipy Wan</option></select></label>
+ <label>Agent planowania<select value={provider} onChange={e=>pick(e.target.value)}><option value="codex">Codex</option><option value="claude">Claude Code</option></select></label>
+ <button type="button" disabled={!validSetup||planning||active} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
+ <button type="button" className="secondary reel-start" disabled={!valid||planning||active} onClick={manualReel}>Użyj wpisanych scen</button>
+ {error&&<p role="alert" className="error-text">{error}</p>}</fieldset>
+ <button disabled={!valid||planning||active} className="secondary">Otwórz podstawowy workflow <ArrowRight size={16}/></button></div></form></section>
 }
 function Results({runs}){
  const items=runs.filter(r=>r.mode==='execute'&&Object.values(r.steps).some(s=>s.result?.url))
@@ -139,7 +178,8 @@ const pages={dashboard:'Dashboard',library:'Projekty',editor:'Edytor workflow',w
 function Progress({r,total}){
  const count=Object.values(r.steps).filter(x=>['done','skipped'].includes(x.state)).length
  const phases={queued:'W kolejce',running:'Generowanie',download:'Pobieranie wyniku',cache_wait:'Oczekuje na identyczne żądanie',gpu_wait:'Oczekuje na GPU',
-  checking:'Sprawdzanie modeli i VRAM',upload:'Przesyłanie obrazu do lokalnego ComfyUI',encoding:'Kodowanie MP4',
+  checking:'Sprawdzanie modeli i VRAM',checking_vram:'Sprawdzanie VRAM',releasing_vram:'Zwalnianie wag modelu',
+  upload:'Przesyłanie obrazu do lokalnego ComfyUI',encoding:'Kodowanie MP4',
   cancel_accepted:'Wysłano anulowanie',cancel_legacy:'Zadanie w toku może pracować na starszym serwerze',
   cancel_unconfirmed:'Serwer nie potwierdził anulowania'}
  const stage=Object.values(r.steps).find(x=>(x.state==='running'||x.state==='cancelled')&&x.progress)?.progress

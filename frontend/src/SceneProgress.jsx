@@ -6,6 +6,9 @@ const phases = {
   download:'Pobieranie obrazu', cached:'Z cache', generated:'Wygenerowano',
   preserved:'Zachowano', failed:'Błąd', cancel_accepted:'Anulowano',
   cancel_legacy:'Zadanie może jeszcze działać w ComfyUI', cancel_unconfirmed:'Anulowanie niepotwierdzone',
+  checking_vram:'Sprawdzanie VRAM', releasing_vram:'Zwalnianie wag modelu',
+  motion_starting:'Przygotowanie klipu', motion_generated:'Klip gotowy',
+  motion_cached:'Klip z cache', motion_fallback:'Użyto animacji proceduralnej',
 }
 
 export default function SceneProgress({step, regenerate, disabled, Files}) {
@@ -19,10 +22,12 @@ export default function SceneProgress({step, regenerate, disabled, Files}) {
     {scenes.map(scene => <fieldset key={scene.id}>
       <strong>{scene.index}. {scene.id}</strong>
       <p className="subtle">{step.state==='cancelled' && !scene.artifact && !scene.phase.startsWith('cancel_')
-        ? 'Anulowano' : phases[scene.phase] || scene.phase}
+        ? 'Anulowano' : phases[scene.phase] || (scene.phase.startsWith('motion_')
+          ? 'Klip · '+(phases[scene.phase.slice(7)] || 'Przetwarzanie') : scene.phase)}
         {scene.queue != null && ` · pozycja ${scene.queue}`}</p>
       {scene.error && <p className="error-text">{scene.error}</p>}
       {scene.artifact && <Files files={[scene.artifact]}/>}
+      {scene.motion && <Files files={[scene.motion]}/>}
       {selectable && !scene.manual && <label><input type="checkbox" disabled={disabled}
         checked={selected.includes(scene.id)} onChange={event => setSelected(ids =>
           event.target.checked ? [...ids,scene.id] : ids.filter(id=>id!==scene.id))}/> Wygeneruj ponownie</label>}

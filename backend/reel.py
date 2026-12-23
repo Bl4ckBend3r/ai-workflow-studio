@@ -162,19 +162,22 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
 
     visuals = {(item["node"], item["id"]): item for _, item in inputs if item["type"] in ("image","video")}
     for i, entry in enumerate(board_entries, 1):
-        ref = entry.get("visualAsset")
-        if ref is None or any(layer["role"] in ("image","video") for layer in assigned[i]):
+        if any(layer["role"] in ("image","video") for layer in assigned[i]):
             continue
-        item = visuals.get((ref.get("node"), ref.get("id"))) if isinstance(ref, dict) and all(
-            isinstance(ref.get(k), str) for k in ("node","id")) else None
-        if not item:
-            raise ValueError(f"Scena {entry['id']}: połącz port obrazu lub wideo Generatora scen")
-        path = local_asset(root, item)
-        layer = dict(role=item["type"], start=0, end=None, offset=0, gain=1,
-                     fadeIn=0, fadeOut=0, path=path, node=item["node"])
-        if item["type"]=="video":
-            layer["length"] = length_of(media.probe(path,path.suffix[1:]),"video")
-        assigned[i].append(layer)
+        for field in ("visualAsset","motionAsset"):
+            ref = entry.get(field)
+            if ref is None:
+                continue
+            item = visuals.get((ref.get("node"), ref.get("id"))) if isinstance(ref, dict) and all(
+                isinstance(ref.get(k), str) for k in ("node","id")) else None
+            if not item or (field=="motionAsset" and item["type"]!="video"):
+                raise ValueError(f"Scena {entry['id']}: połącz port obrazu lub wideo Generatora scen")
+            path = local_asset(root, item)
+            layer = dict(role=item["type"], start=0, end=None, offset=0, gain=1,
+                         fadeIn=0, fadeOut=0, path=path, node=item["node"])
+            if item["type"]=="video":
+                layer["length"] = length_of(media.probe(path,path.suffix[1:]),"video")
+            assigned[i].append(layer)
 
     if settings.voice != "none":
         missing = [i for i in range(1, len(scenes)+1) if not any(x["role"]=="voice" for x in assigned[i])]

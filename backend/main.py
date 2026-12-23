@@ -26,7 +26,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,7 +117,9 @@ def validate(w: Workflow) -> list[str]:
         if data["kind"] in {"text_to_image","scene_generator"}:
             comfyui.Settings.model_validate(data.get("comfy", {}))
         if data["kind"]=="scene_generator":
-            scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
+            generation = scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
+            if generation.production and model_manager.basename(data.get("comfy",{}).get("model",""))!=scene_generator.SDXL.filename:
+                raise ValueError("Smart Reel wymaga checkpointu SDXL Base 1.0")
         if data["kind"]=="image_to_video":
             image_video.Settings.model_validate(data.get("imageVideo", {}))
         if data["kind"]=="text_to_video":
@@ -353,6 +355,46 @@ class Proposal(BaseModel):
     consent: StrictBool = False
 
 
+class SmartReelRequest(Proposal):
+    scenes: int = Field(ge=1,le=12,strict=True)
+
+
+class SmartReelScene(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: str = Field(min_length=1,max_length=500)
+    visualPrompt: str = Field(min_length=1,max_length=3000)
+    motionPrompt: str = Field(default="",max_length=1500)
+
+
+class SmartReelPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    style: str = Field(min_length=1,max_length=900)
+    scenes: list[SmartReelScene] = Field(min_length=1,max_length=12)
+
+
+@app.post("/api/reel/plan")
+def plan_smart_reel(request: SmartReelRequest):
+    if not request.consent:
+        raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
+    prompt = f"""Plan one short vertical reel. Return only JSON with exactly {request.scenes} scenes:
+{{"style":"shared visual palette, lighting and subject details",
+"scenes":[{{"text":"short Polish narration","visualPrompt":"English image description","motionPrompt":"English motion description or empty"}}]}}.
+Keep the same subject and aesthetic. Mark up to {min(2,max(1,request.scenes//2))} scenes for video motion.
+Return descriptions only, no code, URLs, extra keys or durations.
+User brief follows.\n"""
+    try:
+        with tempfile.TemporaryDirectory(dir=DATA) as folder:
+            answer = run_agent(request.provider,prompt+request.brief,Path(folder))
+        plan = SmartReelPlan.model_validate_json(answer["text"])
+        if len(plan.scenes)!=request.scenes:
+            raise ValueError("Niepoprawna liczba scen")
+        return plan
+    except (ValueError,TypeError,KeyError) as exc:
+        raise HTTPException(422,"Agent zwrócił nieprawidłowy storyboard") from exc
+    except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+        raise HTTPException(502,"Sprawdź instalację i logowanie CLI agenta") from exc
+
+
 @app.post("/api/propose")
 def propose(request: Proposal):
     if not request.consent:
@@ -584,11 +626,15 @@ def generate_scenes(run, nid, data, received):
                 checkpoint(run)
 
     params = comfyui.Settings.model_validate(data.get("comfy", {}))
-    style = scene_generator.Settings.model_validate(data.get("sceneGenerator", {})).style
+    generation = scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
     populated, timeline, visuals = scene_generator.populate(
-        DATA, run["id"], nid, board, inputs, params, style, notify, selected)
+        DATA, run["id"], nid, board, inputs, params, generation.style, notify, selected,
+        production=generation.production)
     write_storyboard(folder, populated, timeline)
     metadata = dict(scenes=len(populated["scenes"]), duration=populated["duration"])
+    if generation.production:
+        metadata.update(motion=sum("motionAsset" in scene for scene in populated["scenes"]),
+                        fallbacks=sum(bool(scene.get("motionFallback")) for scene in populated["scenes"]))
     result = dict(text="", filename="storyboard.json", note="Storyboard z mediami scen", metadata=metadata)
     return result, [(folder/"timeline.json","timeline",metadata)], visuals
 

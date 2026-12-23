@@ -14,6 +14,7 @@ class Scene(BaseModel):
     duration: float = Field(ge=0.5, le=60, allow_inf_nan=False)
     id: str | None = Field(default=None, pattern=SCENE_ID)
     visualPrompt: str = Field(default="", max_length=3000)
+    motionPrompt: str = Field(default="", max_length=1500)
     mediaSource: str | None = Field(default=None, pattern=SCENE_ID)
 
 
@@ -66,6 +67,8 @@ def build(board, text):
         entry = dict(id=sid, index=index, text=scene.text.strip(), duration=length)
         if scene.visualPrompt.strip():
             entry["visualPrompt"] = scene.visualPrompt.strip()
+        if scene.motionPrompt.strip():
+            entry["motionPrompt"] = scene.motionPrompt.strip()
         if scene.mediaSource:
             entry["mediaSource"] = scene.mediaSource
         listed.append(entry)

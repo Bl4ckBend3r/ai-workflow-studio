@@ -1,9 +1,7 @@
 """Static model references and read-only inventory for the local ComfyUI adapter."""
 from dataclasses import dataclass
 
-from backend.comfyui import ComfyError
-
-GIB = 2**30
+from backend.comfyui import ComfyError, GIB, available_vram
 FOLDERS = ("checkpoints", "diffusion_models", "vae", "text_encoders", "loras", "clip_vision")
 WAN_COMMON = (
     ("vae", "wan_2.1_vae.safetensors"),
@@ -62,16 +60,6 @@ VIDEO_MODELS = {model.video_template:model for model in REGISTRY if model.video_
 
 def basename(name):
     return name.replace("\\", "/").rsplit("/", 1)[-1].casefold()
-
-
-def available_vram(status):
-    # Use free memory from the server doing inference. CPU RAM and Windows GPU totals are not free VRAM.
-    eligible = [
-        gpu["freeBytes"] for gpu in status.get("devices",[])
-        if gpu.get("type") in ("cuda","hip","xpu") and type(gpu.get("freeBytes")) is int
-        and gpu["freeBytes"] >= 0
-    ]
-    return max(eligible, default=None)
 
 
 def checkpoints(status):
