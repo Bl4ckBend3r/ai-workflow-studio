@@ -100,6 +100,17 @@ function Wizard({load,tools,active}){
  const [data,set]=useState(preset),[topic,title]=useState('Poranek')
  const [production,setProduction]=useState('fast'),[provider,pick]=useState('codex')
  const [renderer,setRenderer]=useState('auto')
+ const [local,setLocal]=useState({endpoint:'http://127.0.0.1:1234/v1',model:'',contextLength:8192,maxTokens:2048,release:false})
+ const [models,setModels]=useState([])
+ const configure=(key,value)=>setLocal(old=>({...old,[key]:value}))
+ async function discover(){
+  setPlanning(true);setError('');setModels([]);configure('model','')
+  try{
+   const result=await api('/api/reel/local-models',{method:'POST',body:JSON.stringify({endpoint:local.endpoint})})
+   setModels(result.models)
+   if(!result.models.length)setError('Serwer nie udostępnia modeli.')
+  }catch(error){setError(error.message)}finally{setPlanning(false)}
+ }
  const [planning,setPlanning]=useState(false),[error,setError]=useState('')
  const missing=['hyperframes','node','ffmpeg','ffprobe'].filter(k=>!tools.some(t=>t.name===k&&t.installed))
  const validSetup=topic.trim()&&Number.isInteger(data.scenes)&&data.scenes>=1&&data.scenes<=12&&Number.isInteger(data.duration)&&data.duration>=data.scenes&&data.duration<=60
@@ -131,11 +142,12 @@ function Wizard({load,tools,active}){
   load({name:topic,id:null,workflow:{nodes,edges}})
  }
  async function planReel(){
-  if(!window.confirm('Przesłać temat do '+provider+' w jednym żądaniu? CLI użyje Twojej konfiguracji i może naliczyć opłatę.'))return
+  if(provider!=='local'&&!window.confirm('Przesłać temat do '+provider+' w jednym żądaniu? CLI użyje Twojej konfiguracji i może naliczyć opłatę.'))return
   setPlanning(true);setError('')
   try{
    const plan=await api('/api/reel/plan',{method:'POST',body:JSON.stringify({provider,
-    brief:`${topic.trim()} · styl ${data.style}`,scenes:data.scenes,consent:true})})
+    brief:`${topic.trim()} · styl ${data.style}`,scenes:data.scenes,consent:provider!=='local',
+    ...(provider==='local'?{local}:{})})})
    openReel(plan)
   }catch(error){setError(error.message)}finally{setPlanning(false)}
  }
@@ -160,8 +172,22 @@ function Wizard({load,tools,active}){
  <option value="remotion">Remotion</option><option value="blender">Blender 3D</option><option value="ffmpeg">FFmpeg</option></select></label>
  {['remotion','blender'].includes(renderer)&&!tools.some(t=>t.name===renderer&&t.installed)&&
   <p className="subtle">Wybrany renderer jest niedostępny. Szczegóły w Integracjach.</p>}
- <label>Agent planowania<select value={provider} onChange={e=>pick(e.target.value)}><option value="codex">Codex</option><option value="claude">Claude Code</option></select></label>
- <button type="button" disabled={!validSetup||planning||active} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
+ <label>Agent planowania<select value={provider} onChange={e=>pick(e.target.value)}><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="local">Lokalny LLM</option></select></label>
+ {provider==='local'&&<>
+  <label>Adres OpenAI API<input value={local.endpoint} onChange={e=>{
+   setModels([]);setLocal({...local,endpoint:e.target.value,model:''})
+  }} placeholder="http://127.0.0.1:1234/v1"/></label>
+  <button type="button" className="secondary" onClick={discover}>Wykryj modele</button>
+  <label>Model lokalny<select value={local.model} onChange={e=>configure('model',e.target.value)}>
+   <option value="">Wybierz model</option>{models.map(id=><option key={id}>{id}</option>)}
+  </select></label>
+  <div className="two">{[['contextLength','Budżet kontekstu',1024,131072],['maxTokens','Limit odpowiedzi',128,16384]]
+   .map(([key,title,min,max])=><label key={key}>{title}<input type="number" min={min} max={max}
+    value={local[key]} onChange={e=>configure(key,+e.target.value)}/></label>)}</div>
+  <label className="reel-check"><input type="checkbox" checked={local.release}
+   onChange={e=>configure('release',e.target.checked)}/> Zezwól na zwolnienie modelu przed następnym zadaniem ComfyUI</label>
+ </>}
+ <button type="button" disabled={!validSetup||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
  <button type="button" className="secondary reel-start" disabled={!valid||planning||active} onClick={manualReel}>Użyj wpisanych scen</button>
  {error&&<p role="alert" className="error-text">{error}</p>}</fieldset>
  <button disabled={!valid||planning||active} className="secondary">Otwórz podstawowy workflow <ArrowRight size={16}/></button></div></form></section>

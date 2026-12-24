@@ -1,0 +1,113 @@
+"""Loopback-only OpenAI-compatible planner. No proxy, redirects or hosted fallback."""
+import hashlib
+import http.client
+import json
+import re
+import tempfile
+import time
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+from backend.processes import check_cancelled
+
+
+class Endpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str = "http://127.0.0.1:1234/v1"
+
+    @field_validator("endpoint")
+    @classmethod
+    def loopback(cls, value):
+        match = re.fullmatch(r"http://(?:localhost|127\.0\.0\.1|\[::1\]):([0-9]{1,5})(?:/v1)?/?", value)
+        if not match or not 1<=int(match[1])<=65535:
+            raise ValueError("Podaj lokalny adres HTTP z portem, np. http://127.0.0.1:1234/v1")
+        host = "[::1]" if "[::1]" in value else "127.0.0.1"
+        return f"http://{host}:{int(match[1])}/v1"
+
+    def request(self, path, body=None, timeout=5):
+        host, port = self.endpoint[7:-3].rsplit(":",1)
+        connection = http.client.HTTPConnection(host.strip("[]"),int(port),timeout=timeout)
+        try:
+            connection.request("POST" if body is not None else "GET",path,
+                               json.dumps(body,ensure_ascii=False).encode() if body is not None else None,
+                               {"Content-Type":"application/json"})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise RuntimeError(f"Lokalny serwer LLM zwrócił HTTP {response.status}")
+            data = response.read(2_000_001)
+            if len(data)>2_000_000:
+                raise RuntimeError("Zbyt duża odpowiedź lokalnego LLM")
+            return json.loads(data)
+        finally:
+            connection.close()
+
+    def models(self):
+        rows = self.request("/v1/models")["data"]
+        return sorted({row["id"] for row in rows if isinstance(row["id"],str) and 0<len(row["id"])<=256})
+
+
+class Settings(Endpoint):
+    model: str = Field(min_length=1,max_length=256)
+    contextLength: int = Field(default=8192,ge=1024,le=131072)
+    maxTokens: int = Field(default=2048,ge=128,le=16384)
+    release: StrictBool = False
+
+
+# Accessed only under ComfyUI's GPU lock. Consent is transient and never stored in workflows.
+pending = None
+
+
+def release_before_gpu():
+    global pending
+    if not pending:
+        return
+    settings, created = pending
+    pending = None
+    if time.monotonic()-created>1800:
+        return
+    try:
+        instances = settings.request("/api/v1/models")["models"]
+        ids = [row["id"] for model in instances for row in model.get("loaded_instances",[])
+               if row["id"]==settings.model]
+        if len(ids)==1:
+            settings.request("/api/v1/models/unload",{"instance_id":ids[0]},timeout=20)
+        return
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,http.client.HTTPException):
+        pass
+    try:
+        rows = settings.request("/models")["data"]
+        if any(row["id"]==settings.model and row.get("status",{}).get("value")=="loaded" for row in rows):
+            settings.request("/models/unload?wait=1",{"model":settings.model},timeout=20)
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,http.client.HTTPException):
+        # Single-model servers may lack an unload API. ComfyUI still checks available VRAM.
+        return
+
+
+def plan(settings, prompt, directory, validate):
+    global pending
+    if len(prompt.encode())+settings.maxTokens+64>settings.contextLength:
+        raise ValueError("Zwiększ budżet kontekstu lub zmniejsz limit odpowiedzi")
+    body = dict(model=settings.model,messages=[{"role":"user","content":prompt}],
+                temperature=0,max_tokens=settings.maxTokens,response_format={"type":"json_object"})
+    key = hashlib.sha256(json.dumps([settings.endpoint,settings.contextLength,body],sort_keys=True).encode()).hexdigest()
+    directory.mkdir(parents=True,exist_ok=True)
+    target = directory/(key+".json")
+    if target.is_file() and target.resolve()==target:
+        try:
+            return validate(target.read_text(encoding="utf-8"))
+        except (ValueError,OSError):
+            pass
+    if settings.model not in settings.models():
+        raise ValueError("Wybrany model nie jest dostępny na lokalnym serwerze")
+    check_cancelled()
+    answer = settings.request("/v1/chat/completions",body,timeout=180)["choices"][0]
+    pending = (settings,time.monotonic()) if settings.release else None
+    if answer.get("finish_reason")=="length":
+        raise ValueError("Odpowiedź obcięta. Zwiększ limit tokenów.")
+    result = validate(answer["message"]["content"])
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        path = Path(tmp)/"plan.json"
+        path.write_text(result.model_dump_json(),encoding="utf-8")
+        path.replace(target)
+    return result

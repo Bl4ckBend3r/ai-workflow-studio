@@ -16,6 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.processes import Cancelled, cancel_event, check_cancelled
+from backend import local_llm
 
 DEFAULT = "http://127.0.0.1:8188"
 PNG_LIMIT = 32 * 1024**2
@@ -350,6 +351,7 @@ def generation_lock(lock, progress, phase):
 @contextmanager
 def gpu_job(client, model, progress, *, minimum=None, release_retained=False):
     with generation_lock(GPU_LOCK, progress, "gpu_wait"):
+        local_llm.release_before_gpu()
         if minimum is not None:
             progress("checking_vram",None)
             free = available_vram({"devices":client.devices()})

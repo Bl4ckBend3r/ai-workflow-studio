@@ -1,7 +1,8 @@
 """Local-only API, workflow validation and a deliberately small execution engine."""
 from __future__ import annotations
 
-from backend import acceleration, artifacts, catalog, comfyui, film, image_video, media, model_manager, ports, reel, reel_quality, reel_visual, remotion_adapter, scene_generator, storyboard, visual_engine
+from backend import acceleration, artifacts, catalog, comfyui, film, image_video, local_llm, media, model_manager, ports, reel, reel_quality, reel_visual, remotion_adapter, scene_generator, storyboard, visual_engine
+from http.client import HTTPException as HTTPClientError
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 import html
@@ -364,12 +365,15 @@ class Proposal(BaseModel):
 
 
 class SmartReelRequest(Proposal):
+    provider: Literal["claude","codex","local"]
+    local: local_llm.Settings | None = None
     scenes: int = Field(ge=1,le=12,strict=True)
 
 
 class SmartReelScene(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     text: str = Field(min_length=1,max_length=500)
+    narration: str = Field(default="",max_length=500)
     visualPrompt: str = Field(min_length=1,max_length=3000)
     motionPrompt: str = Field(default="",max_length=1500)
     visualTemplate: str | None = Field(default=None,max_length=64)
@@ -386,10 +390,20 @@ class SmartReelPlan(BaseModel):
     scenes: list[SmartReelScene] = Field(min_length=1,max_length=12)
 
 
+@app.post("/api/reel/local-models")
+def local_models(request: local_llm.Endpoint):
+    try:
+        return {"models":request.models()}
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,HTTPClientError) as exc:
+        raise HTTPException(502,"Sprawdź adres i działanie lokalnego serwera LLM.") from exc
+
+
 @app.post("/api/reel/plan")
 def plan_smart_reel(request: SmartReelRequest):
-    if not request.consent:
+    if request.provider!="local" and not request.consent:
         raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
+    if request.provider=="local" and not request.local:
+        raise HTTPException(422,"Wybierz lokalny model i adres serwera.")
     prompt = f"""Plan one short vertical reel. Return only JSON with exactly {request.scenes} scenes:
 {{"style":"shared visual palette, lighting and subject details",
 "scenes":[{{"text":"short Polish narration","visualPrompt":"English image description","motionPrompt":"English motion description or empty","visualTemplate":"template ID"}}]}}.
@@ -397,16 +411,28 @@ Choose a visualTemplate for each scene from {', '.join(visual_engine.TEMPLATES)}
 Keep the same subject and aesthetic. Mark up to {min(2,max(1,request.scenes//2))} scenes for video motion.
 Return descriptions only, no code, URLs, extra keys or durations.
 User brief follows.\n"""
-    try:
-        with tempfile.TemporaryDirectory(dir=DATA) as folder:
-            answer = run_agent(request.provider,prompt+request.brief,Path(folder))
-        plan = SmartReelPlan.model_validate_json(answer["text"])
+    def validate_plan(text):
+        plan = SmartReelPlan.model_validate_json(text)
         if len(plan.scenes)!=request.scenes:
             raise ValueError("Niepoprawna liczba scen")
         return plan
-    except (ValueError,TypeError,KeyError) as exc:
+
+    try:
+        if request.provider=="local":
+            prompt = prompt.replace('"text":"short Polish narration"',
+                                    '"text":"krótki tytuł po polsku","narration":"naturalny tekst lektora po polsku"')
+            with comfyui.GPU_LOCK:
+                return local_llm.plan(request.local,prompt+request.brief,DATA/"cache"/"local-planner",validate_plan)
+        with tempfile.TemporaryDirectory(dir=DATA) as folder:
+            answer = run_agent(request.provider,prompt+request.brief,Path(folder))
+        return validate_plan(answer["text"])
+    except (ValueError,TypeError,KeyError,IndexError) as exc:
+        if request.provider=="local" and type(exc) is ValueError:
+            raise HTTPException(422,str(exc)) from exc
         raise HTTPException(422,"Agent zwrócił nieprawidłowy storyboard") from exc
-    except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+    except (OSError,RuntimeError,subprocess.SubprocessError,HTTPClientError) as exc:
+        if request.provider=="local":
+            raise HTTPException(502,"Sprawdź lokalny serwer LLM i wybrany model.") from exc
         raise HTTPException(502,"Sprawdź instalację i logowanie CLI agenta") from exc
 
 

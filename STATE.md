@@ -74,3 +74,5 @@ Scene Editor 1.0 synchronizuje storyboard, klipy i historię sesji. Obsługuje p
 Quality Control Engine 1.0 dodaje raporty scen, nawigację oraz lokalne poprawki napisów i głośności. Jedna próbka FFmpeg/FFprobe potwierdziła alarmy czarnych i zamrożonych klatek, szczytów audio i napisów. Ruchomy fragment nie zgłosił zamrożenia. Położenie tekstu jest szacowane. Brak plików i błędy osi sprawdzono testami celowanymi.
 
 Blender Engine 1.0. Smart Reel i Edytor scen obsługują typografię, model produktu, wykresy i abstrakcję 3D. Render Cycles używa GPU lub CPU, a FFmpeg składa tła i napisy. Blender 4.5.3 LTS w studio-data wyrenderował wykres na OptiX. FFprobe potwierdził 12 klatek w 0,5 s, a ponowienie użyło cache. Pozostałe szablony sprawdzono w testach konfiguracji.
+
+Smart Reel obsługuje lokalne API OpenAI na pętli zwrotnej, wybór modelu, polską narrację, budżet kontekstu, limit odpowiedzi i cache zweryfikowanych planów. Opcjonalne zwalnianie modelu przed kolejnym zadaniem ComfyUI obsługuje LM Studio i router llama.cpp. Testy z mockami HTTP, bez rzeczywistej inferencji.

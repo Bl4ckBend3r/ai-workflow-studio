@@ -102,6 +102,10 @@ W **Kreatorze filmów** wybierz **Fast** (SDXL i animacja proceduralna), **Quali
 
 Generator najpierw przygotowuje obrazy SDXL we wspólnym stylu, następnie generuje maksymalnie dwa wybrane klipy. Wykonuje zadania GPU kolejno i sprawdza wolny VRAM przed inferencją. Wagi są zwalniane przy zmianie modelu lub niedoborze pamięci, jeśli kolejka ComfyUI jest pusta. Trafienia w cache nie uruchamiają GPU. Klipy nakładają się na obrazy scen bez zmiany ich czasu. Po błędzie klipu Reel automatycznie animuje obraz proceduralnie, a generator pokazuje powód.
 
+W **Smart Reel** wybierz **Lokalny LLM**, podaj adres HTTP na pętli zwrotnej (np. `http://127.0.0.1:1234/v1` dla LM Studio lub `http://127.0.0.1:8080/v1` dla llama.cpp), wykryj modele i wybierz jeden. Serwer musi obsługiwać `/v1/models` i `/v1/chat/completions` z trybem JSON. Budżet kontekstu jest sprawdzany konserwatywnie na podstawie bajtów UTF-8 promptu i limitu odpowiedzi. Wielkość okna modelu ustawiasz w serwerze. Studio zapisuje poprawne plany w lokalnym cache i nie przełącza dostawcy po błędzie.
+
+Opcjonalna zgoda pozwala zwolnić użyty model przed kolejnym zadaniem ComfyUI w ciągu 30 minut. Wymaga rozpoznania aktywnej instancji [LM Studio](https://lmstudio.ai/docs/developer/rest/unload) lub modelu w [routerze llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md). Serwer bez obsługi zwalniania pozostaje dostępny do planowania.
+
 ### Visual Engine 1.0
 
 W **Storyboardzie** otwórz **Animacja sceny**, wybierz jeden z ośmiu szablonów i dostosuj tempo ruchu, kamerę, nakładkę, typografię, paletę oraz przejście. W infografice możesz podać etykiety i wartości procentowe. Podgląd odtwarza zapętloną próbkę szablonu bez mediów, korzystając z tej samej kompozycji co HyperFrames.
