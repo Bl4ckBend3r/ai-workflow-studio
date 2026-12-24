@@ -78,3 +78,7 @@ Blender Engine 1.0. Smart Reel i Edytor scen obsługują typografię, model prod
 Smart Reel obsługuje lokalne API OpenAI na pętli zwrotnej, wybór modelu, polską narrację, budżet kontekstu, limit odpowiedzi i cache zweryfikowanych planów. Opcjonalne zwalnianie modelu przed kolejnym zadaniem ComfyUI obsługuje LM Studio i router llama.cpp. Testy z mockami HTTP, bez rzeczywistej inferencji.
 
 Token & Resource Manager 1.0 zapisuje wywołania i metryki w SQLite. Historia grupuje zużycie według workflow, wykonania i dostawcy. Budżety planowania i wykonania są osobne. CLI podlega kontroli przed wywołaniem. Czas GPU jest czasem ściennym zadań, oszczędzone tokeny są szacowane. Testy z mockami potwierdziły cache i wznowienie bez ponowienia agenta.
+
+Smart Reel Fast „Dlaczego niebo jest niebieskie?”. Jedno wywołanie Claude, 7508 tokenów wejściowych i 701 wyjściowych z budżetu 12 000. Zweryfikowano JSON, trzy obrazy SDXL, HyperFrames, polskiego lektora, SRT, kontrolę jakości i pobranie identycznego MP4. FFprobe potwierdził 15 s, 360 klatek, 720 × 1280, H.264/AAC. Porównanie fal potwierdziło synchronizację głosu ze scenami i napisami.
+
+Próbka miała powtórzone tytuły i dwa ostrzeżenia o pozycji napisów. Poprawiono liczenie tokenów cache Claude, odczyt SRT z CRLF i domyślne napisy nowych rolek Smart Reel. Cztery testy celowane i build przeszły. Próbki nie renderowano ponownie.

@@ -69,10 +69,12 @@ export default function TimelinePreview({scene,layers,sources,time,duration,play
       <TimedMedia key={i+file.url} file={file} layer={layer} time={time} playing={playing}/>:
       <img key={i+file.url} src={file.url} alt="" className={layer.role==='graphic'?'graphic':''}
         style={layerPose(layer,time,layer.end)}/>)}
-    {titles.map(({layer,i})=><div key={i} className="timeline-title"
+    {titles.filter(({layer,i})=>!(i==='default'&&settings.smartCaptions&&settings.subtitles!==false&&
+      (cues.includes(layer.text)||(settings.voice&&settings.voice!=='none'&&!scene?.narration&&!declared.has('voice')
+        &&!declared.has('caption')&&!declared.has('subtitles'))))).map(({layer,i})=><div key={i} className="timeline-title"
       style={layerPose(layer,time,layer.end)}>{layer.text}</div>)}
     {settings.subtitles!==false&&cues.filter(Boolean).length>0&&<div className="timeline-captions"
-      data-position={scene?.qualityFixes?.captionFit ? 'safe' : settings.captionStyle?.position || 'bottom'}
+      data-position={scene?.qualityFixes?.captionFit || settings.smartCaptions ? 'safe' : settings.captionStyle?.position || 'bottom'}
       style={{color:settings.captionStyle?.color,fontFamily:settings.captionStyle?.font}}>
       {cues.filter(Boolean).join('\n')}</div>}
     {active.filter(x=>x.file?.type==='audio').map(({file,layer,i})=>

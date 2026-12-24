@@ -74,6 +74,7 @@ class Settings(BaseModel):
     syncNarration: bool = True
     ducking: bool = True
     subtitles: bool = True
+    smartCaptions: bool = False
     captionStyle: SubtitleStyle = Field(default_factory=SubtitleStyle)
     placements: list[Placement] = Field(default_factory=list, max_length=120)
 
@@ -279,8 +280,6 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 words.extend(reel_audio.local_cues(reel_audio.parse_words(layer["path"]), start, end, layer["offset"]))
             else:
                 final_layers.append(layer)
-        if "text" not in declared[i]:
-            final_layers.append(dict(role="text", start=0, end=duration, text=scene.text))
         if settings.subtitles and not explicit_captions:
             spoken = [layer for layer in final_layers if layer["role"] == "voice"]
             if spoken:
@@ -291,12 +290,15 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                                  text=" ".join(w["text"] for w in words))]
         if not settings.subtitles:
             captions = []
+        duplicate = settings.smartCaptions and any(cue["text"]==scene.text for cue in captions)
+        if "text" not in declared[i] and not duplicate:
+            final_layers.append(dict(role="text", start=0, end=duration, text=scene.text))
         for cue in captions:
             cue["words"] = [w for w in words if cue["start"] <= w["start"] < cue["end"]]
         compiled = dict(scene=i,id=scene.id or f"scene-{i:02}",duration=duration,frames=frames,camera=camera,
                         captions=sorted(captions,key=lambda cue:cue["start"]),
                         layers=sorted(final_layers,key=lambda layer: bool(layer.get("graphic"))))
-        if scene.qualityFixes and scene.qualityFixes.captionFit:
+        if (settings.smartCaptions and captions) or (scene.qualityFixes and scene.qualityFixes.captionFit):
             compiled["qcCaptionFit"] = True
         if scene.visual is not None:
             visual = visual_engine.resolve(scene.visual,scene.text,scene.visualPrompt)

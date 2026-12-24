@@ -67,6 +67,7 @@ class ReelTests(unittest.TestCase):
     def test_srt_validation_and_time_conversion(self):
         srt = "1\n00:00:00,800 --> 00:00:02,200\nTekst\n"
         cue, = reel_audio.parse_srt(srt)
+        self.assertEqual(reel_audio.parse_srt((srt+"\n"+srt).replace("\n","\r\n")),[cue,cue])
         self.assertEqual(list(reel_audio.local_cues([cue],.5,1.5,1)),
                          [dict(start=.5,end=1.5,text="Tekst")])
         with self.assertRaises(ValueError):
@@ -85,6 +86,21 @@ class ReelTests(unittest.TestCase):
         self.assertAlmostEqual(output[0]["captions"][0]["end"],2.6)
         self.assertEqual(output[0]["captions"][0]["start"],.5)
         self.assertEqual(output[1]["duration"],2)
+
+    def test_smart_captions_avoid_duplicate_titles_and_fit_safe_area(self):
+        scenes = storyboard.scenes_of([dict(text="Niebo",duration=5),
+                                       dict(text="Tytuł",duration=5,narration="Wyjaśnienie")])
+        settings = reel.Settings(smartCaptions=True,placements=[
+            dict(scene=1,role="caption",text="Niebo",end=4),
+            dict(scene=2,role="caption",text="Wyjaśnienie",end=3)])
+        first, second = reel.compile_scenes(settings,scenes,[],ROOT,None,ROOT)
+        self.assertEqual(first["layers"],[])
+        self.assertEqual(second["layers"][0]["text"],"Tytuł")
+        self.assertTrue(first["qcCaptionFit"])
+        self.assertFalse(list(reel.reel_quality.text_findings(first,(720,1280),settings.captionStyle)))
+        legacy = settings.model_copy(update={"smartCaptions":False})
+        original = reel.compile_scenes(legacy,scenes,[],ROOT,None,ROOT)[0]
+        self.assertEqual(original["layers"][0]["text"],"Niebo")
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Brak FFmpeg lub FFprobe")
     def test_all_transitions_keep_duration(self):

@@ -7,6 +7,12 @@ from backend import main, resource_manager as resources
 
 
 class ResourceTests(unittest.TestCase):
+    def test_claude_counts_cache_creation_and_reads(self):
+        raw = json.dumps(dict(result="OK",usage=dict(input_tokens=2,cache_creation_input_tokens=6857,
+                                                      cache_read_input_tokens=649,output_tokens=701)))
+        _, usage = resources.cli_result("claude",raw)
+        self.assertEqual((usage["input_tokens"],usage["output_tokens"]),(7508,701))
+
     def test_exact_and_estimated_tokens(self):
         usage = resources.ledger()
         token = resources.active.set(usage)

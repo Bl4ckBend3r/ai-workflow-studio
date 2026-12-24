@@ -83,7 +83,14 @@ def cli_result(provider, output):
         answer = json.loads(output)
         if answer.get("is_error"):
             raise RuntimeError("Claude zwrócił błąd")
-        return answer["result"],answer.get("usage")
+        usage = answer.get("usage")
+        if isinstance(usage,dict) and type(usage.get("input_tokens")) is int:
+            # Claude separates uncached input, cache creation and cache reads.
+            counts = [usage.get(key,0) for key in
+                      ("input_tokens","cache_creation_input_tokens","cache_read_input_tokens")]
+            if all(type(value) is int and value>=0 for value in counts):
+                usage = dict(usage,input_tokens=sum(counts))
+        return answer["result"],usage
     text, totals = "", {}
     for line in output.splitlines():
         event = json.loads(line)

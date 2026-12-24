@@ -20,6 +20,7 @@ def timestamp(value):
 
 def parse_srt(text):
     cues = []
+    text = text.replace("\r\n","\n").replace("\r","\n")
     for block in re.split(r"\n[ \t]*\n", text.strip()):
         lines = block.splitlines()
         if not lines:

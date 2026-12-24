@@ -137,7 +137,7 @@ function Wizard({load,tools,active}){
     model:'sd_xl_base_1.0.safetensors',width:data.format==='9:16'?768:1024,height:data.format==='16:9'?768:1024,
     steps:25,cfg:7,sampler:'euler'}},
    {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
-    voice:data.voice||'none',syncNarration:false,camera:'ken-burns'}},
+    voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns'}},
    {kind:'output',label:'Plik MP4'}].map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))
   const edges=[edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json'),
    edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'),
