@@ -1,5 +1,13 @@
 # STATE – Reel Production Engine 0.3
 
+Smart Reel. Kreator domyślnie proponuje 30 s, 9:16, Fast, lokalnego Bielika i polski głos. Temat, czas, język i styl trafiają do jednego planu JSON. Przed akceptacją można edytować wypowiedzi, ujęcia i usunąć wykresy. Domyślny montaż używa SDXL, ruchu kamery, przejść, grafiki i wykresów Blender, gdy plan zawiera dane liczbowe. Import muzyki i efektu używa istniejących portów audio. FFprobe mierzy głos, a FFmpeg dopasowuje tempo bez ucinania wypowiedzi. Zbyt długi tekst wymaga skrócenia.
+
+Końcowy plik lokalny `studio-data/education30/final/video.mp4` powstał po poprawce tylko sceny 2, z pięciu zachowanych klipów i tej samej ścieżki głosu. FFprobe potwierdził 30 s obrazu i dźwięku, 720 × 1280, 720 klatek, H.264/AAC. Wszystkie sześć wypowiedzi ma korelację z WAV ≥0,99998 przy zerowym przesunięciu. Granice napisów zgodne z nagraniami do 2 ms. QC bez ostrzeżeń. Na klatkach końcowych wykres i napisy są rozdzielone.
+
+Zarządzany Bielik uruchamia się na 127.0.0.1:8080 wyłącznie przy braku planu w cache. Studio zamyka tylko własny proces. Filtr klipów I2V sprawdza dekodowanie, liczbę klatek, puste lub powtarzane klatki i odchylenie od obrazu źródłowego. Odrzucił obie wadliwe próbki LTX i Wan z poprzedniego porównania. To heurystyka dla subtelnego ruchu, może odrzucić poprawny klip z dużą zmianą kadru.
+
+Próbka o wodzie na Ziemi. Jedno wywołanie Bielika (1382 tokeny wejściowe, 979 wyjściowych). Plan wymagał skrócenia narracji, usunięcia powtórzonych wykresów i dopracowania opisów ujęć. Sześć obrazów SDXL, polski lektor, animacja HyperFrames i wykres Blender. Obejrzano ujęcia od kropli przez ocean, rzekę, instalację odsalania i lodowiec po szklankę wody. Po wykryciu kolizji napisów z wykresem podniesiono słupki i legendę oraz włączono odszumianie. 19 testów Python, test JS i build przeszły. Import audio sprawdzono na poziomie konfiguracji, próbka zawiera wyłącznie głos.
+
 Porównanie Smart Reel na RTX 4060 Ti 16 GB. Jeden zapisany plan Bielika o niebieskim niebie, trzy sceny po 5 s i wspólny opis ruchu w pierwszej. Trzy obrazy SDXL i polski lektor przygotowane raz. Quality i Premium trafiły w cache wszystkich obrazów i dwóch scen. Poniżej czasy etapów w kolejności wykonania, bez wspólnej syntezy głosu. Szczyt VRAM całej karty podczas generowania mediów, próbkowanie co 250 ms. Przed renderowaniem zwolniono wagi ComfyUI.
 
 | Preset | Media | Render z QC | VRAM | Pierwsza scena |

@@ -30,6 +30,20 @@ class BlenderTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-1],str(blender_adapter.SCRIPT))
             self.assertEqual(json.loads((folder/"scene.json").read_text())["frames"],12)
 
+    def test_chart_reserves_space_for_smart_captions(self):
+        board, clock = storyboard.build([dict(text="Ocean",duration=5,visual={"renderer":"blender",
+                         "template":"animated-infographics","bars":[dict(label="Ocean",value=97)]})],"")
+        settings = reel.Settings(showTitles=False,smartCaptions=True,placements=[
+            dict(scene=1,role="caption",text="Woda oceanów",end=4)])
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            scene, = reel.compile_scenes(settings,reel.timeline(board,clock),[],folder,None,folder)
+            self.assertEqual(scene["layers"],[])
+            with patch.object(blender_adapter,"run_command"), self.assertRaisesRegex(ValueError,"klatek"):
+                blender_adapter.render(scene,folder,{"blender":"blender"},(720,1280),24,
+                                       reel_visual.PRESETS["cinematic"],settings.captionStyle)
+            self.assertTrue(json.loads((folder/"scene.json").read_text())["reserveCaptions"])
+
     def test_fallback_and_cache_isolation(self):
         visual = visual_engine.resolve(visual_engine.Options(renderer="blender"),"A")
         scene = dict(scene=1,duration=1,layers=[],captions=[],camera="static",visual=visual)

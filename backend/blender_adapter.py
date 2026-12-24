@@ -15,6 +15,7 @@ def render(scene, folder, tools, size, fps, preset, subtitles):
     data = dict(width=size[0],height=size[1],fps=fps,frames=scene["frames"],colors=colors,
                 options=visual["blender"],bars=visual["bars"],counter=visual["counter"],
                 motion=visual["motion"],safeZones=visual["safeZones"],
+                reserveCaptions=bool(scene.get("qcCaptionFit") and scene["captions"] and size[1]>size[0]),
                 titles=[layer for layer in scene["layers"] if layer["role"]=="text"])
     if data["options"]["template"]=="product":
         data["productImage"] = next((layer["file"] for layer in scene["layers"]

@@ -1,5 +1,7 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from test_workflow import client
@@ -7,6 +9,29 @@ from backend import comfyui, local_llm, main
 
 
 class LocalPlannerTests(unittest.TestCase):
+    def test_managed_server_only_stops_its_own_process(self):
+        settings = local_llm.Settings(model="bielik",endpoint="http://127.0.0.1:8080/v1",
+                                      contextLength=4096,managed=True)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)/"bielik-cuda-b13689"
+            (root/"runtime").mkdir(parents=True)
+            (root/"runtime/llama-server.exe").touch()
+            (root/"bielik.gguf").touch()
+            with patch.object(local_llm,"data_roots",return_value=[Path(temp)]), \
+                 patch.object(local_llm.socket,"socket") as sock, \
+                 patch.object(local_llm.subprocess,"Popen") as start, \
+                 patch.object(local_llm.Endpoint,"models",return_value=["bielik"]):
+                sock.return_value.__enter__.return_value.connect_ex.side_effect = [0,1]
+                with local_llm.planner_server(settings,None):
+                    start.assert_not_called()
+                proc = start.return_value
+                proc.poll.return_value = None
+                with self.assertRaises(RuntimeError), local_llm.planner_server(settings,None):
+                    raise RuntimeError("Inference failed")
+                proc.terminate.assert_called_once()
+                self.assertIn("127.0.0.1",start.call_args.args[0])
+                self.assertFalse(start.call_args.kwargs["shell"])
+
     def test_idle_release_only_on_cache_miss(self):
         body = dict(provider="local",brief="Światło",scenes=1,local={"model":"demo","releaseComfy":True})
         plan = dict(style="Świt",scenes=[dict(text="Słońce",visualPrompt="Sun")])

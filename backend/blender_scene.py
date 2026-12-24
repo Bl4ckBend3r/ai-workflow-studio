@@ -141,6 +141,12 @@ def build(data):
                     (width*.2,depth+.35,height*.2))
     elif kind=="chart":
         bars = data["bars"] or [{"value":v,"label":""} for v in (30,60,90)]
+        # Keep the chart and its legend above the vertical caption area.
+        raised = data.get("reserveCaptions",False)
+        base = height*(.09 if raised else -.24)
+        label = height*(.02 if raised else -.31)
+        if raised:
+            scene.cycles.use_denoising = True
         step = width*.74/len(bars)
         for i,bar in enumerate(bars):
             x = (i-(len(bars)-1)/2)*step
@@ -148,9 +154,9 @@ def build(data):
             obj = bpy.context.object
             obj.data.materials.append(accent)
             for frame,amount in ((1,.01),(max(2,round(frames*.65)),bar["value"]/100)):
-                h = max(.01,height*.38*amount)
-                animate(obj,frame,(x,0,h/2-height*.24),(0,0,0),(step*.33,depth,h/2))
-            title(f'{bar["label"]} {bar["value"]:g}%',step*.92,height*.08,-height*.31,ink,.02).location.x = x
+                h = max(.01,height*(.30 if raised else .38)*amount)
+                animate(obj,frame,(x,0,h/2+base),(0,0,0),(step*.33,depth,h/2))
+            title(f'{bar["label"]} {bar["value"]:g}%',step*.92,height*.08,label,ink,.02).location.x = x
     elif kind=="abstract":
         for i in range(5):
             bpy.ops.mesh.primitive_torus_add(major_radius=width*(.12+i*.055),minor_radius=depth*.35)

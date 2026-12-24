@@ -3,7 +3,10 @@ import hashlib
 import http.client
 import json
 import re
+import socket
+import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
@@ -98,6 +101,51 @@ class Settings(Endpoint):
     maxTokens: int = Field(default=2048,ge=128,le=16384)
     release: StrictBool = False
     releaseComfy: StrictBool = False
+    managed: StrictBool = False
+
+
+@contextmanager
+def planner_server(settings, before_inference):
+    if not settings.managed:
+        yield
+        return
+    if (settings.endpoint, settings.model, settings.contextLength) != ("http://127.0.0.1:8080/v1", "bielik", 4096):
+        raise ValueError("Automatyczny start wymaga Bielika na porcie 8080 i kontekstu 4096.")
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", 8080)) == 0:
+            yield
+            return
+    runtime = next((root/"bielik-cuda-b13689" for root in data_roots()
+                    if (root/"bielik-cuda-b13689/runtime/llama-server.exe").is_file()), None)
+    if not runtime or not (runtime/"bielik.gguf").is_file():
+        raise ValueError("Brak lokalnego Bielika lub llama.cpp. Sprawdź Integracje.")
+    if before_inference:
+        before_inference()
+    server = runtime/"runtime/llama-server.exe"
+    args = [str(server), "--host", "127.0.0.1", "--port", "8080", "--offline", "--no-webui",
+            "--alias", "bielik", "--model", str(runtime/"bielik.gguf"), "-ngl", "99", "-c", "4096",
+            "-np", "1", "--reasoning", "off"]
+    with (runtime/"studio-server.log").open("wb") as log:
+        process = subprocess.Popen(args, cwd=server.parent, shell=False, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic()+90
+            while time.monotonic() < deadline:
+                check_cancelled()
+                if process.poll() is not None:
+                    raise RuntimeError("Nie udało się uruchomić Bielika.")
+                try:
+                    if settings.model in settings.models(timeout=1):
+                        break
+                except (OSError, RuntimeError, http.client.HTTPException):
+                    pass
+                time.sleep(.5)
+            else:
+                raise TimeoutError("Bielik nie uruchomił się w ciągu 90 s.")
+            yield
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
 
 
 # Accessed only under ComfyUI's GPU lock. Consent is transient and never stored in workflows.
@@ -139,13 +187,15 @@ def plan(settings, prompt, directory, validate, *, before_inference=None):
     target = directory/(key+".json")
     def generate():
         global pending
-        if settings.model not in settings.models():
-            raise ValueError("Wybrany model nie jest dostępny na lokalnym serwerze")
         check_cancelled()
+        release = before_inference if settings.releaseComfy else None
         call = resources.start("local",prompt,settings.maxTokens,
-                               before_request=before_inference if settings.releaseComfy else None)
-        response = settings.request("/v1/chat/completions",body,timeout=180)
-        pending = (settings,time.monotonic()) if settings.release else None
+                               before_request=None if settings.managed else release)
+        with planner_server(settings, release):
+            if settings.model not in settings.models():
+                raise ValueError("Wybrany model nie jest dostępny na lokalnym serwerze")
+            response = settings.request("/v1/chat/completions",body,timeout=180)
+            pending = (settings,time.monotonic()) if settings.release else None
         answer = response["choices"][0]
         text = answer["message"]["content"]
         resources.finish(call,text,response.get("usage"))

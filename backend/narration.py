@@ -51,6 +51,19 @@ def synthesize(folder: Path, lines: list[str], culture: str) -> list[Path]:
     return [path.with_suffix(".wav") for path in files]
 
 
+def fit(path, length, duration, ffmpeg):
+    """Keep the original voice pitch, leaving a short pause between sentences."""
+    speed = length / (duration - min(.15, duration*.05))
+    if speed > 1.65:
+        raise ValueError(f"Scena {int(path.stem[-2:])+1}: skróć wypowiedź lektora lub wydłuż scenę.")
+    if .92 <= speed <= 1:
+        return path
+    target = path.with_suffix(".fit.wav")
+    run_command([ffmpeg,"-v","error","-y","-i",str(path),"-af",f"atempo={max(.92,speed):.6f}",
+                 str(target)],path.parent,timeout=30)
+    return target
+
+
 def windows_speech(folder: Path, lines: list[str], culture: str, duration: int, ffmpeg: str):
     files = synthesize(folder, lines, culture)
     scene_length = duration / len(lines)

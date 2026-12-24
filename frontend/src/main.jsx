@@ -1,4 +1,5 @@
 import IntegrationCard from './IntegrationCard.jsx';
+import {productionScenes,attachAudio} from './smartReel.mjs';
 import {integrationStatus} from './integrationStatus.mjs';
 import React,{useEffect,useMemo,useRef,useState,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -100,13 +101,25 @@ function FilmFields({data,change,disabled}){
  </fieldset>
 }
 function Wizard({load,tools,active}){
- const [budget,setBudget]=useState({})
+ const [budget,setBudget]=useState({maxRequests:1,maxTokens:4096})
  const resourceId=useRef(crypto.randomUUID())
- const [data,set]=useState(preset),[topic,title]=useState('Poranek')
- const [production,setProduction]=useState('fast'),[provider,pick]=useState('codex')
+ const [data,set]=useState({...preset,format:'9:16',duration:30,scenes:6,voice:'pl-PL'}),[topic,title]=useState('')
+ const [production,setProduction]=useState('fast'),[provider,pick]=useState('local')
+ const [audio,setAudio]=useState({})
+ const [style,setStyle]=useState('Filmowy, naturalne światło')
+ const [draft,setDraft]=useState(null)
  const [renderer,setRenderer]=useState('auto')
- const [local,setLocal]=useState({endpoint:'http://127.0.0.1:1234/v1',model:'',contextLength:4096,maxTokens:2048,release:false})
- const [models,setModels]=useState([])
+ const [local,setLocal]=useState({endpoint:'http://127.0.0.1:8080/v1',model:'bielik',contextLength:4096,maxTokens:1500,releaseComfy:true,managed:true})
+ const [models,setModels]=useState(['bielik'])
+ async function addAudio(role,file){
+  if(!file)return
+  setPlanning(true);setError('')
+  try{
+   const item=await api('/api/media',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file})
+   if(item.type!=='audio')throw new Error('Wybierz plik audio.')
+   setAudio(old=>({...old,[role]:item}))
+  }catch(error){setError(error.message)}finally{setPlanning(false)}
+ }
  const configure=(key,value)=>setLocal(old=>({...old,[key]:value}))
  async function discover(){
   setPlanning(true);setError('');setModels([]);configure('model','')
@@ -125,12 +138,12 @@ function Wizard({load,tools,active}){
   const nodes=[{kind:'brief',label:'Temat filmu',text:topic},{kind:'approval',label:'Akceptacja scen'},{kind:'video',label:'Render HyperFrames',...data},{kind:'output',label:'Wynik'}].map((data,i)=>({id:'s'+i,position:{x:i*270,y:80},data}))
   load({name:topic,id:null,workflow:{nodes,edges:nodes.slice(1).map((n,i)=>edge('s'+i,n.id))}})
  }
- function openReel(plan){
+ function openReel(plan,automatic=false){
   const frames=data.duration*data.fps, base=Math.floor(frames/data.scenes)
-  const scenes=plan.scenes.map(({visualTemplate,...scene},i)=>({...scene,id:`scene-${i+1}`,
+  const scenes=automatic?productionScenes(plan,data,renderer,production):plan.scenes.map(({visualTemplate,...scene},i)=>({...scene,id:`scene-${i+1}`,
    visual:{template:'auto',suggestion:visualTemplate||null,renderer},
    duration:Math.floor((base+(i<frames%data.scenes?1:0))*1000/data.fps)/1000}))
-  if(production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
+  if(!automatic&&production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
    scenes[Math.floor(scenes.length/2)].motionPrompt='Slow camera push, subtle movement, keep the same subject and lighting'
   }
   const nodes=[{kind:'storyboard',label:'Scenariusz i czasy scen',board:scenes},
@@ -139,11 +152,13 @@ function Wizard({load,tools,active}){
     model:'sd_xl_base_1.0.safetensors',width:data.format==='9:16'?768:1024,height:data.format==='16:9'?768:1024,
     steps:25,cfg:7,sampler:'euler'}},
    {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
-    voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns'}},
+    voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns',
+    fitSpeech:automatic,showTitles:!automatic,placements:[]}},
    {kind:'output',label:'Plik MP4'}].map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))
   const edges=[edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json'),
    edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'),
    ...(production==='fast'?[]:[edge('reel2','reel3','video','video')]),edge('reel3','reel4','video','any')]
+  attachAudio(nodes,edges,audio,edge)
   load({name:topic,id:null,workflow:{nodes,edges,budget,resourceId:resourceId.current}})
  }
  async function planReel(){
@@ -151,10 +166,10 @@ function Wizard({load,tools,active}){
   setPlanning(true);setError('')
   try{
    const plan=await api('/api/reel/plan',{method:'POST',body:JSON.stringify({provider,
-    brief:`${topic.trim()} · styl ${data.style}`,scenes:data.scenes,consent:provider!=='local',
+    brief:topic.trim(),style,duration:data.duration,language:data.voice==='en-US'?'en-US':'pl-PL',scenes:data.scenes,consent:provider!=='local',
     budget,resourceId:resourceId.current,workflowName:topic.trim(),
     ...(provider==='local'?{local}:{})})})
-   openReel(plan)
+   setDraft(plan)
   }catch(error){setError(error.message)}finally{setPlanning(false)}
  }
  function manualReel(){
@@ -162,14 +177,29 @@ function Wizard({load,tools,active}){
   openReel({style,scenes:data.text.trim().split('\n').map(text=>({text:text.trim(),visualPrompt:`${topic.trim()}. ${text.trim()}`}))})
  }
  return <section className="page"><h1>Kreator filmów</h1><form className="wizard" onSubmit={open}>
- <div className="tool-card"><label>Temat filmu<input required maxLength={100} value={topic} onChange={e=>title(e.target.value)}/></label>
- <FilmFields data={data} change={(k,v)=>set({...data,[k]:v})}/></div>
- <div><div className={'sample '+(data.style==='Noc'?'':'dawn')}><small>01 / {data.scenes} · Szkic</small><h2>{data.text.split('\n')[0]}</h2></div>
- <h2>HyperFrames</h2><p>{missing.length?'Brakuje w PATH · '+missing.join(', '):'Wykryto CLI. Render wymaga lokalnego Chrome i HYPERFRAMES_BROWSER_PATH.'}</p>
- <p>HyperFrames: 2D, Motion Graphics, typografia, infografika, paralaksa 2.5D i izometria. Modelowanie 3D i sceny AI wymagają dodatkowych silników.</p>
- {!valid&&<p className="error-text">Sprawdź temat, liczbę i długość linii oraz minimum sekundę na scenę.</p>}
- <fieldset className="film" disabled={planning||!!active}><legend>Smart Reel</legend>
- <BudgetFields budget={budget} change={setBudget}/>
+ <div className="tool-card"><label>Temat filmu<input required maxLength={100} value={topic} placeholder="Np. Dlaczego niebo jest niebieskie?" onChange={e=>{title(e.target.value);setDraft(null)}}/></label>
+ <fieldset className="film" disabled={planning||!!active}>
+ <div className="two">
+ <label>Czas filmu (s)<input type="number" min="4" max="60" value={data.duration} onChange={e=>{
+  const duration=+e.target.value
+  set({...data,duration,scenes:Math.min(12,Math.max(4,Math.round(duration/5)))})
+  setDraft(null)
+ }}/></label>
+ <label>Język narracji<select value={data.voice} onChange={e=>{set({...data,voice:e.target.value});setDraft(null)}}>
+ <option value="pl-PL">Polski</option><option value="en-US">Angielski</option><option value="none">Bez lektora</option>
+ </select></label></div>
+ <label>Styl wizualny<input maxLength={100} value={style} onChange={e=>{setStyle(e.target.value);setDraft(null)}}/></label>
+ {['music','effect'].map(role=><label key={role}>{role==='music'?'Muzyka w tle':'Efekt na początku'} · opcjonalnie
+  <input type="file" accept=".wav,.mp3,.ogg,.flac,.m4a" onChange={e=>addAudio(role,e.target.files[0])}/>
+  {audio[role]&&<button type="button" className="secondary" onClick={()=>setAudio({...audio,[role]:null})}>Usuń · {audio[role].name}</button>}</label>)}
+ <details><summary>Ręczny montaż i ustawienia obrazu</summary>
+ <FilmFields data={data} change={(k,v)=>{set({...data,[k]:v});setDraft(null)}}/>
+ {!valid&&<p className="subtle">Przy ręcznym montażu wpisz jedną linię na scenę.</p>}
+ <button type="button" className="secondary reel-start" disabled={!valid||planning||active} onClick={manualReel}>Użyj wpisanych scen</button>
+ <button disabled={!valid||planning||active} className="secondary">Otwórz podstawowy workflow <ArrowRight size={16}/></button>
+ </details></fieldset></div>
+ <div><fieldset className="film" disabled={planning||!!active}><legend>Smart Reel · {data.scenes} scen · {data.format}</legend>
+ {missing.length>0&&<p className="subtle">Brakuje · {missing.join(', ')}</p>}
  <label>Preset<select value={production} onChange={e=>setProduction(e.target.value)}>
  <option value="fast">Fast · SDXL i animacja proceduralna</option>
  <option value="quality">Quality · SDXL i wybrane klipy LTX</option>
@@ -179,27 +209,40 @@ function Wizard({load,tools,active}){
  <option value="remotion">Remotion</option><option value="blender">Blender 3D</option><option value="ffmpeg">FFmpeg</option></select></label>
  {['remotion','blender'].includes(renderer)&&!tools.some(t=>t.name===renderer&&integrationStatus(t).ready)&&
   <p className="subtle">Wybrany renderer jest niedostępny. Szczegóły w Integracjach.</p>}
+ <details><summary>Model i budżet</summary>
+ <BudgetFields budget={budget} change={setBudget}/>
  <label>Agent planowania<select value={provider} onChange={e=>pick(e.target.value)}><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="local">Lokalny LLM</option></select></label>
  {provider==='local'&&<>
-  <label>Adres OpenAI API<input value={local.endpoint} onChange={e=>{
-   setModels([]);setLocal({...local,endpoint:e.target.value,model:''})
+  <label>Adres OpenAI API<input disabled={local.managed} value={local.endpoint} onChange={e=>{
+   setModels([]);setLocal({...local,endpoint:e.target.value,model:'',managed:false})
   }} placeholder="http://127.0.0.1:1234/v1"/></label>
-  <button type="button" className="secondary" onClick={discover}>Wykryj modele</button>
+  <label className="reel-check"><input type="checkbox" checked={local.managed} onChange={e=>{
+   if(e.target.checked){setModels(['bielik']);setLocal({...local,endpoint:'http://127.0.0.1:8080/v1',model:'bielik',contextLength:4096,managed:true})}
+   else configure('managed',false)
+  }}/> Uruchom lokalnego Bielika na czas planowania</label>
+  <button type="button" className="secondary" disabled={local.managed} onClick={discover}>Wykryj modele</button>
   <label>Model lokalny<select value={local.model} onChange={e=>configure('model',e.target.value)}>
    <option value="">Wybierz model</option>{models.map(id=><option key={id}>{id}</option>)}
   </select></label>
   <div className="two">{[['contextLength','Budżet kontekstu',1024,131072],['maxTokens','Limit odpowiedzi',128,16384]]
    .map(([key,title,min,max])=><label key={key}>{title}<input type="number" min={min} max={max}
-    value={local[key]} onChange={e=>configure(key,+e.target.value)}/></label>)}</div>
+    disabled={local.managed&&key==='contextLength'} value={local[key]} onChange={e=>configure(key,+e.target.value)}/></label>)}</div>
   <label className="reel-check"><input type="checkbox" checked={local.release}
    onChange={e=>configure('release',e.target.checked)}/> Zezwól na zwolnienie modelu przed następnym zadaniem ComfyUI</label>
   <label className="reel-check"><input type="checkbox" checked={!!local.releaseComfy}
    onChange={e=>configure('releaseComfy',e.target.checked)}/> Zwolnij wagi bezczynnego ComfyUI przed planowaniem</label>
- </>}
- <button type="button" disabled={!validSetup||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
- <button type="button" className="secondary reel-start" disabled={!valid||planning||active} onClick={manualReel}>Użyj wpisanych scen</button>
- {error&&<p role="alert" className="error-text">{error}</p>}</fieldset>
- <button disabled={!valid||planning||active} className="secondary">Otwórz podstawowy workflow <ArrowRight size={16}/></button></div></form></section>
+ </>}</details>
+ <button type="button" disabled={!validSetup||data.scenes<4||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
+ {draft&&<><label>Styl ujęć<input value={draft.style} onChange={e=>setDraft({...draft,style:e.target.value})}/></label>
+ <p>Przed montażem sprawdź tekst lektora. Na scenę przypada około {Math.round(data.duration/data.scenes*2)} słów.</p>
+ {draft.scenes.map((scene,i)=><div key={i}><label>{i+1}. {scene.text} · lektor
+  <textarea rows={2} maxLength={500} value={scene.narration} onChange={e=>setDraft({...draft,scenes:draft.scenes.map((s,j)=>j===i?{...s,narration:e.target.value}:s)})}/>
+  </label><label>Opis ujęcia<textarea rows={2} maxLength={3000} value={scene.visualPrompt}
+   onChange={e=>setDraft({...draft,scenes:draft.scenes.map((s,j)=>j===i?{...s,visualPrompt:e.target.value}:s)})}/></label>
+  {scene.bars?.length>=2&&<button type="button" className="secondary" onClick={()=>setDraft({...draft,scenes:draft.scenes.map((s,j)=>j===i?{...s,bars:[]}:s)})}>
+   Usuń wykres · {scene.bars.map(b=>b.label+' '+b.value+'%').join(', ')}</button>}</div>)}
+ <button type="button" className="primary" disabled={!draft.style.trim()||draft.scenes.some(s=>!s.narration.trim()||!s.visualPrompt.trim())} onClick={()=>openReel(draft,true)}>Otwórz workflow Smart Reel</button></>}
+ {error&&<p role="alert" className="error-text">{error}</p>}</fieldset></div></form></section>
 }
 function Results({runs}){
  const items=runs.filter(r=>r.mode==='execute'&&Object.values(r.steps).some(s=>s.result?.url))

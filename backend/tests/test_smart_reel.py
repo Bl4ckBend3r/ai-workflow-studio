@@ -10,6 +10,41 @@ from test_workflow import client
 
 
 class SmartReelTests(unittest.TestCase):
+    def test_production_plan_cache_and_distinct_shots(self):
+        body = dict(provider="local",brief="Woda",duration=30,scenes=4,style="Makro",
+                    local=dict(endpoint="http://127.0.0.1:8080/v1",model="bielik",managed=True,contextLength=4096))
+        plan = dict(style="Blue",scenes=[dict(text=str(i),narration=f"Zdanie {i}",visualPrompt=f"Shot {i}")
+                                        for i in range(4)])
+        with patch("backend.local_llm.planner_server") as runtime, \
+             patch("backend.local_llm.Endpoint.models",return_value=["bielik"]), \
+             patch("backend.local_llm.Endpoint.request",return_value={"choices":[{"message":{"content":json.dumps(plan)}}]}) as request:
+            for _ in range(2):
+                result = client.post("/api/reel/plan",json=body)
+                self.assertEqual(result.status_code,200,result.text)
+            runtime.assert_called_once()
+            request.assert_called_once()
+            self.assertIn("Makro",request.call_args.args[1]["messages"][0]["content"])
+            plan["scenes"][1]["visualPrompt"] = "Shot 0"
+            request.return_value = {"choices":[{"message":{"content":json.dumps(plan)}}]}
+            self.assertEqual(client.post("/api/reel/plan",json=dict(body,brief="Rzeka")).status_code,422)
+
+    def test_invalid_motion_keeps_still(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            folder = root/"runs"/"run"/"scenes"
+            folder.mkdir(parents=True)
+            board,_ = storyboard.build([dict(text="Ocean",duration=5,visualPrompt="Sea",motionPrompt="Pan")],"")
+            def still(*args,**kwargs):
+                (folder/kwargs["filename"]).write_bytes(png())
+            def broken(*args,**kwargs):
+                (folder/kwargs["filename"]).write_bytes(b"broken")
+                return {"cacheHit":True}
+            params = comfyui.Settings(model=scene_generator.SDXL.filename,width=256,height=256)
+            with patch.object(comfyui,"generate",side_effect=still),patch.object(image_video,"generate",side_effect=broken):
+                result,_,files = scene_generator.populate(root,"run","scenes",board,[],params,"",Mock(),production="premium")
+            self.assertTrue(result["scenes"][0]["motionFallback"])
+            self.assertEqual([item["type"] for item in files],["image"])
+
     def test_planner_requires_consent_and_calls_agent_once(self):
         body = dict(provider="codex",brief="Zimowy las",scenes=2)
         plan = dict(style="Snow, cool shadows",scenes=[
@@ -72,7 +107,8 @@ class SmartReelTests(unittest.TestCase):
                     return dict(cacheHit=True)
 
                 params = comfyui.Settings(model=scene_generator.SDXL.filename,width=256,height=256)
-                with patch.object(comfyui,"generate",side_effect=still), patch.object(image_video,"generate",side_effect=video):
+                with patch.object(comfyui,"generate",side_effect=still), patch.object(image_video,"generate",side_effect=video), \
+                     patch.object(scene_generator,"verify_motion"):
                     result, clock, files = scene_generator.populate(
                         root,"run","scenes",board,[],params,"One shared style",
                         lambda entry,phase,**detail:events.append((entry["id"],phase)),

@@ -1,12 +1,15 @@
 """Populate a storyboard with local ComfyUI images and explicit media bindings."""
 import hashlib
 import json
+import tempfile
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend import artifacts, comfyui, image_video, model_manager, reel, storyboard
-from backend.processes import Cancelled, check_cancelled
+from backend.processes import Cancelled, check_cancelled, run_command
+from backend.tool_resolver import resolve_tool
 
 
 class Settings(BaseModel):
@@ -33,6 +36,39 @@ def load(root, item):
 def seed_for(base, scene_id, variation):
     digest = hashlib.sha256(f"{base}:{scene_id}:{variation}".encode()).digest()
     return int.from_bytes(digest[:8], "big") % 2**53
+
+
+def verify_motion(image, clip, params):
+    """Reject broken decodes and obvious loss of the reference composition."""
+    ffmpeg = resolve_tool("ffmpeg")
+    if not ffmpeg:
+        raise ValueError("Brak FFmpeg do kontroli klipu.")
+    width, height, _, count = params.geometry()
+    size = 64*64*3
+    with tempfile.TemporaryDirectory(dir=clip.parent) as tmp:
+        raw = Path(tmp)/"frames.rgb"
+        def decode(path, limit):
+            run_command([ffmpeg,"-v","error","-xerror","-y","-protocol_whitelist","file","-i",str(path),
+                         "-an","-vf",f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                         f"crop={width}:{height},scale=64:64:flags=area","-frames:v",str(limit),
+                         "-pix_fmt","rgb24","-f","rawvideo",str(raw)],Path(tmp),timeout=30)
+            return raw.read_bytes()
+        reference = decode(image,1)
+        frames = decode(clip,count+1)
+    if len(reference)!=size or len(frames)!=count*size:
+        raise ValueError("Niepełny klip wideo.")
+    diffs = []
+    for start in range(0,len(frames),size):
+        frame = frames[start:start+size]
+        if max(frame)<20 or min(frame)>235:
+            raise ValueError("Pusta klatka wideo.")
+        diffs.append(sum(abs(a-b) for a,b in zip(frame,reference))/size)
+    # Selective I2V is a small movement over a still, not a cut to a new shot.
+    # Prefer the source image when the decoded shot drifts substantially.
+    if sum(diffs)/count>30 or max(diffs)>60:
+        raise ValueError("Klip utracił zgodność z obrazem źródłowym.")
+    if frames[:size]*(count)==frames:
+        raise ValueError("Klip zawiera tylko powtórzone klatki.")
 
 
 def populate(root, run_id, node, board, inputs, settings, style, notify, selected=None, *, production=None):
@@ -130,6 +166,7 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
                     params,client,root,folder,item,
                     lambda phase, position: notify(entry,"motion_"+phase,artifact=item,queue=position),
                     release_retained=True,filename=filename)
+                verify_motion(artifacts.locate(root,item),folder/filename,params)
                 clip = artifacts.describe(root,folder/filename,run_id,node,dict(info,sceneId=sid,model=model))
                 entry["motionAsset"] = {key:clip[key] for key in ("id","node")}
                 bound[(clip["node"],clip["id"])] = clip

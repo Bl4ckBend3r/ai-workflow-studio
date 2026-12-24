@@ -76,6 +76,8 @@ class Settings(BaseModel):
     ducking: bool = True
     subtitles: bool = True
     smartCaptions: bool = False
+    fitSpeech: bool = False
+    showTitles: bool = True
     captionStyle: SubtitleStyle = Field(default_factory=SubtitleStyle)
     placements: list[Placement] = Field(default_factory=list, max_length=120)
 
@@ -230,8 +232,14 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
         if missing:
             speeches = narration.synthesize(folder, [scenes[i-1].narration or scenes[i-1].text for i in missing], settings.voice)
             for i, path in zip(missing, speeches):
+                length = length_of(probe(path, ffprobe), "audio")
+                if settings.fitSpeech:
+                    path = narration.fit(path, length, scenes[i-1].duration, resolve_tool("ffmpeg"))
+                    length = length_of(probe(path, ffprobe), "audio")
+                    if length > scenes[i-1].duration+.001:
+                        raise ValueError(f"Scena {i}: skróć wypowiedź lektora.")
                 assigned[i].append(dict(role="voice", start=0, end=None, offset=0, gain=1,
-                                        fadeIn=0, fadeOut=0, path=path, length=length_of(probe(path, ffprobe), "audio")))
+                                        fadeIn=0, fadeOut=0, path=path, length=length))
     preset = reel_visual.PRESETS[settings.preset]
     camera = preset.camera if settings.camera == "preset" else settings.camera
     output = []
@@ -295,7 +303,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
         duplicate = settings.smartCaptions and any(
             re.search(r"(?<!\w)" + re.escape(scene.text.casefold()) + r"(?!\w)", cue["text"].casefold())
             for cue in captions)
-        if "text" not in declared[i] and not duplicate:
+        if settings.showTitles and "text" not in declared[i] and not duplicate:
             final_layers.append(dict(role="text", start=0, end=duration, text=scene.text))
         for cue in captions:
             cue["words"] = [w for w in words if cue["start"] <= w["start"] < cue["end"]]

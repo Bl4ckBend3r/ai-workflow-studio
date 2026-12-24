@@ -428,6 +428,9 @@ class SmartReelRequest(Proposal):
     provider: Literal["claude","codex","local"]
     local: local_llm.Settings | None = None
     scenes: int = Field(ge=1,le=12,strict=True)
+    duration: int | None = Field(default=None,ge=4,le=60,strict=True)
+    language: Literal["pl-PL","en-US"] = "pl-PL"
+    style: str = Field(default="Filmowy",max_length=100)
 
 
 class SmartReelScene(BaseModel):
@@ -437,6 +440,7 @@ class SmartReelScene(BaseModel):
     visualPrompt: str = Field(min_length=1,max_length=3000)
     motionPrompt: str = Field(default="",max_length=1500)
     visualTemplate: str | None = Field(default=None,max_length=64)
+    bars: list[visual_engine.Bar] = Field(default_factory=list,max_length=4)
 
     @field_validator("visualTemplate")
     @classmethod
@@ -458,12 +462,29 @@ def local_models(request: local_llm.Endpoint):
         raise HTTPException(502,"Sprawdź adres i działanie lokalnego serwera LLM.") from exc
 
 
+def production_prompt(request):
+    language = "polski" if request.language=="pl-PL" else "angielski"
+    words = max(3,round(request.duration/request.scenes*1.95))
+    return (f'Zwróć tylko JSON. Rolka {request.duration} s, {request.scenes} scen, język {language}. '
+            f'Styl: {request.style}. Temat: {request.brief}. '
+            'Pierwsza wypowiedź MUSI być krótkim pytaniem. Wyjaśnij przyczynę, podaj przykład, zakończ wnioskiem. '
+            f'Płynny lektor, jedno krótkie zdanie na scenę. Maksymalnie {words} słów w każdym polu narration. '
+            'Każda scena to odrębne ujęcie. Podaj po angielsku konkretne obiekty, perspektywę i akcję, bez liter. '
+            'Jeśli temat zawiera wiarygodne proporcje, w jednej scenie dodaj bars z 2-3 wartościami procentowymi '
+            'i krótkimi etykietami. Nie wymyślaj liczb. Schemat: '
+            '{"style":"soft light, teal and amber","scenes":[{"text":"krótki tytuł",'
+            '"narration":"wypowiedź","visualPrompt":"English shot description",'
+            '"bars":[{"label":"etykieta","value":25}]}]}. Poza wykresem pomiń bars. Nie powtarzaj wykresów.')
+
+
 @app.post("/api/reel/plan")
 def plan_smart_reel(request: SmartReelRequest):
     if request.provider!="local" and not request.consent:
         raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
     if request.provider=="local" and not request.local:
         raise HTTPException(422,"Wybierz lokalny model i adres serwera.")
+    if request.duration and (request.scenes<4 or request.duration<request.scenes):
+        raise HTTPException(422,"Wybierz co najmniej cztery sceny i minimum sekundę na scenę.")
     prompt = f"""Plan one short vertical reel. Return only JSON with exactly {request.scenes} scenes:
 {{"style":"shared visual palette, lighting and subject details",
 "scenes":[{{"text":"short Polish narration","visualPrompt":"English image description","motionPrompt":"English motion description or empty","visualTemplate":"template ID"}}]}}.
@@ -475,6 +496,11 @@ User brief follows.\n"""
         plan = SmartReelPlan.model_validate_json(text)
         if len(plan.scenes)!=request.scenes:
             raise ValueError("Niepoprawna liczba scen")
+        if request.duration:
+            for field in ("visualPrompt","narration"):
+                values = [getattr(s,field).casefold() for s in plan.scenes]
+                if not all(values) or len(set(values))!=len(values):
+                    raise ValueError("Każda scena wymaga odrębnego ujęcia i wypowiedzi.")
         return plan
 
     try:
@@ -483,14 +509,20 @@ User brief follows.\n"""
                       'Schemat: {"style":"spójny styl po angielsku","scenes":[{"text":"krótki tytuł PL",'
                       '"narration":"naturalna kwestia lektora PL","visualPrompt":"obraz EN"}]}. '
                       'Bez dodatkowych kluczy. Temat: ')
+            if request.duration:
+                prompt = production_prompt(request)
             with comfyui.GPU_LOCK:
                 def release_comfy():
                     comfyui.release_idle(comfyui.Client())
                     time.sleep(1)
                 return track_plan(request,lambda: local_llm.plan(
-                    request.local,prompt+request.brief,DATA/"cache"/"local-planner",validate_plan,
+                    request.local,prompt if request.duration else prompt+request.brief,DATA/"cache"/"local-planner",validate_plan,
                     before_inference=release_comfy))
-        return track_plan(request,lambda: external_plan(request.provider,prompt+request.brief,validate_plan))
+        if request.duration:
+            prompt = production_prompt(request)
+        else:
+            prompt += request.brief
+        return track_plan(request,lambda: external_plan(request.provider,prompt,validate_plan))
     except (ValueError,TypeError,KeyError,IndexError) as exc:
         if request.provider=="local" and type(exc) is ValueError:
             raise HTTPException(422,str(exc)) from exc
