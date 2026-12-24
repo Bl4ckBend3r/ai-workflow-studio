@@ -7,6 +7,16 @@ from backend import comfyui, local_llm, main
 
 
 class LocalPlannerTests(unittest.TestCase):
+    def test_idle_release_only_on_cache_miss(self):
+        body = dict(provider="local",brief="Światło",scenes=1,local={"model":"demo","releaseComfy":True})
+        plan = dict(style="Świt",scenes=[dict(text="Słońce",visualPrompt="Sun")])
+        responses = [{"data":[{"id":"demo"}]},{"choices":[{"message":{"content":json.dumps(plan)}}]}]
+        with (patch.object(local_llm.Endpoint,"request",side_effect=responses),
+              patch.object(comfyui,"release_idle") as release,patch.object(comfyui.time,"sleep")):
+            for _ in range(2):
+                self.assertEqual(client.post("/api/reel/plan",json=body).status_code,200)
+            release.assert_called_once()
+
     def test_loopback_only(self):
         for endpoint in ("https://localhost:1234/v1","http://127.0.0.1:1234@evil.net/v1",
                          "http://192.168.1.1:8080","http://localhost:1234/v1?x=5","http://localhost:0"):

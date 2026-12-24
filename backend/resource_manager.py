@@ -46,9 +46,11 @@ def estimate(text):
     return math.ceil(len(text.encode("utf-8"))/3)
 
 
-def start(provider, prompt, max_output=0):
+def start(provider, prompt, max_output=0, *, before_request=None):
     usage = active.get()
     if usage is None:
+        if before_request:
+            before_request()
         return None
     budget = usage["budget"]
     calls = usage["calls"]
@@ -61,6 +63,8 @@ def start(provider, prompt, max_output=0):
         used = sum((call["input"] or 0)+(call["output"] or 0) for call in calls)
         if used+count+max_output>budget["maxTokens"]:
             raise BudgetExceeded("Budżet tokenów nie wystarcza na kolejne zapytanie.")
+    if before_request:
+        before_request()
     call = dict(provider=provider,input=count,output=None,inputType="estimated",outputType="unavailable")
     calls.append(call)
     return call

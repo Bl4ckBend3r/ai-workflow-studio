@@ -211,7 +211,10 @@ def system():
 def versions(consent: Decision):
     if not consent.approve:
         raise HTTPException(403,"Wymagana zgoda")
-    return catalog.versions()
+    result = catalog.versions()
+    if version := remotion_adapter.diagnostics()["version"]:
+        result["remotion"] = version
+    return result
 
 
 @app.post("/api/acceleration")
@@ -463,16 +466,24 @@ User brief follows.\n"""
 
     try:
         if request.provider=="local":
-            prompt = prompt.replace('"text":"short Polish narration"',
-                                    '"text":"krótki tytuł po polsku","narration":"naturalny tekst lektora po polsku"')
+            prompt = (f'Zwróć wyłącznie JSON. Rolka edukacyjna, dokładnie {request.scenes} scen. '
+                      'Schemat: {"style":"spójny styl po angielsku","scenes":[{"text":"krótki tytuł PL",'
+                      '"narration":"naturalna kwestia lektora PL","visualPrompt":"obraz EN"}]}. '
+                      'Bez dodatkowych kluczy. Temat: ')
             with comfyui.GPU_LOCK:
+                def release_comfy():
+                    comfyui.release_idle(comfyui.Client())
+                    time.sleep(1)
                 return track_plan(request,lambda: local_llm.plan(
-                    request.local,prompt+request.brief,DATA/"cache"/"local-planner",validate_plan))
+                    request.local,prompt+request.brief,DATA/"cache"/"local-planner",validate_plan,
+                    before_inference=release_comfy))
         return track_plan(request,lambda: external_plan(request.provider,prompt+request.brief,validate_plan))
     except (ValueError,TypeError,KeyError,IndexError) as exc:
         if request.provider=="local" and type(exc) is ValueError:
             raise HTTPException(422,str(exc)) from exc
         raise HTTPException(422,"Agent zwrócił nieprawidłowy storyboard") from exc
+    except comfyui.ComfyError as exc:
+        raise HTTPException(409,str(exc)) from exc
     except (OSError,RuntimeError,subprocess.SubprocessError,HTTPClientError) as exc:
         if request.provider=="local":
             raise HTTPException(502,"Sprawdź lokalny serwer LLM i wybrany model.") from exc

@@ -6,14 +6,31 @@ from pathlib import Path
 
 from backend import reel_visual
 from backend.processes import run_command
-from backend.tool_resolver import resolve_tool
+from backend.tool_resolver import data_roots, resolve_tool
 
 SOURCE = Path(__file__).with_name("remotion")
 PACKAGES = ("remotion", "@remotion/bundler", "@remotion/renderer", "react", "react-dom")
 
 
 def detect(node=None, chrome=None):
-    root = Path(os.environ.get("STUDIO_REMOTION_ROOT") or SOURCE.parents[1]/"frontend").resolve()
+    if configured := os.environ.get("STUDIO_REMOTION_ROOT"):
+        roots = [Path(configured).resolve()]
+    else:
+        roots = [SOURCE.parents[1]/"frontend"]
+        for data in data_roots():
+            roots.extend(sorted(data.glob("remotion-*"),reverse=True))
+            roots.append(data/"remotion")
+    best = None
+    for root in roots:
+        status = inspect_runtime(root,node,chrome)
+        if not status["missing"]:
+            return status
+        if best is None or len(status["missing"])<len(best["missing"]):
+            best = status
+    return best
+
+
+def inspect_runtime(root,node,chrome):
     versions, missing = {}, []
     for package in PACKAGES:
         try:
@@ -37,10 +54,18 @@ def detect(node=None, chrome=None):
 
 def diagnostics():
     status = detect(resolve_tool("node"), resolve_tool("chrome"))
-    return dict(name="remotion", installed=not status["missing"], authenticated=None, tested=False,
-                missing=status["missing"], path=str(status["root"]) if status["versions"] else None,
+    root = status["root"]
+    entry = root/"node_modules"/"@remotion"/"renderer"/"dist"/"index.js"
+    dependencies = {"Node.js":status["node"],"Chrome":status["chrome"],
+                    "FFmpeg":resolve_tool("ffmpeg"),"FFprobe":resolve_tool("ffprobe")}
+    missing = status["missing"]+[name for name in ("FFmpeg","FFprobe") if not dependencies[name]]
+    if status["versions"].get("remotion") and not entry.is_file():
+        missing.append("Moduł renderera")
+    return dict(name="remotion", installed=bool(status["versions"].get("remotion")), authenticated=None,
+                tested=False, ready=not missing, version=status["versions"].get("remotion"),
+                missing=missing, path=str(entry) if entry.is_file() else None,
                 capability="Kompozycje React · render lokalny", source="https://www.remotion.dev/docs/",
-                dependencyPaths={"Node.js":status["node"], "Chrome":status["chrome"]})
+                dependencyPaths=dependencies)
 
 
 def render(scene, folder, runtime, size, fps, preset, subtitles):

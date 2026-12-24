@@ -349,6 +349,16 @@ def generation_lock(lock, progress, phase):
         lock.release()
 
 
+def release_idle(client):
+    queue = client.json("GET","/queue")
+    if any(not isinstance(queue.get(key),list) or queue[key]
+           for key in ("queue_running","queue_pending")):
+        raise ComfyError("Kolejka ComfyUI jest zajęta. Zwolnienie VRAM wymaga pustej kolejki.")
+    check_cancelled()
+    client.request("POST","/free",{"unload_models":True,"free_memory":True})
+    GPU_MODELS.pop(client.origin,None)
+
+
 @contextmanager
 def gpu_job(client, model, progress, *, minimum=None, release_retained=False):
     with generation_lock(GPU_LOCK, progress, "gpu_wait"):
@@ -358,14 +368,8 @@ def gpu_job(client, model, progress, *, minimum=None, release_retained=False):
             free = available_vram({"devices":client.devices()})
             previous = GPU_MODELS.get(client.origin)
             if release_retained and (previous not in (None, model) or (free is not None and free<minimum*GIB)):
-                queue = client.json("GET","/queue")
-                if any(not isinstance(queue.get(key),list) or queue[key]
-                       for key in ("queue_running","queue_pending")):
-                    raise ComfyError("Kolejka ComfyUI jest zajęta. Zwolnienie VRAM wymaga pustej kolejki.")
-                check_cancelled()
                 progress("releasing_vram",None)
-                client.request("POST","/free",{"unload_models":True,"free_memory":True})
-                GPU_MODELS.pop(client.origin,None)
+                release_idle(client)
                 # ComfyUI handles the release flag asynchronously on its idle worker.
                 time.sleep(1)
                 deadline = time.monotonic()+15

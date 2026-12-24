@@ -33,7 +33,7 @@ class Adapter:
         missing = [tool for tool,path in paths.items() if not path]
         if self.name=="whisper" and not (Path.home()/".cache/whisper/base.pt").is_file():
             missing.append("base.pt")
-        return dict(name=self.name,source=self.source,installed=self.name not in missing,
+        return dict(name=self.name,source=self.source,installed=self.name not in missing,ready=not missing,
                     path=paths[self.name],dependencyPaths={tool:paths[tool] for tool in self.requirements},
                     missing=missing,capability=self.capability,authenticated=None,tested=False)
 

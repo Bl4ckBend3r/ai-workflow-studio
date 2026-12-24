@@ -52,6 +52,7 @@ class Settings(Endpoint):
     contextLength: int = Field(default=8192,ge=1024,le=131072)
     maxTokens: int = Field(default=2048,ge=128,le=16384)
     release: StrictBool = False
+    releaseComfy: StrictBool = False
 
 
 # Accessed only under ComfyUI's GPU lock. Consent is transient and never stored in workflows.
@@ -84,7 +85,7 @@ def release_before_gpu():
         return
 
 
-def plan(settings, prompt, directory, validate):
+def plan(settings, prompt, directory, validate, *, before_inference=None):
     if len(prompt.encode())+settings.maxTokens+64>settings.contextLength:
         raise ValueError("Zwiększ budżet kontekstu lub zmniejsz limit odpowiedzi")
     body = dict(model=settings.model,messages=[{"role":"user","content":prompt}],
@@ -96,7 +97,8 @@ def plan(settings, prompt, directory, validate):
         if settings.model not in settings.models():
             raise ValueError("Wybrany model nie jest dostępny na lokalnym serwerze")
         check_cancelled()
-        call = resources.start("local",prompt,settings.maxTokens)
+        call = resources.start("local",prompt,settings.maxTokens,
+                               before_request=before_inference if settings.releaseComfy else None)
         response = settings.request("/v1/chat/completions",body,timeout=180)
         pending = (settings,time.monotonic()) if settings.release else None
         answer = response["choices"][0]

@@ -9,6 +9,18 @@ from backend import reel, reel_visual, remotion_adapter, visual_engine
 
 
 class RemotionTests(unittest.TestCase):
+    def test_portable_runtime_is_selected_with_no_override(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+            remotion_adapter,"data_roots",return_value=[Path(temporary)]
+        ), patch.dict(remotion_adapter.os.environ,{"STUDIO_REMOTION_ROOT":""}):
+            root = Path(temporary)/"remotion-4.0.550"
+            for package in remotion_adapter.PACKAGES:
+                manifest = root/"node_modules"/package/"package.json"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text(json.dumps({"version":"4.0.550"}),encoding="utf-8")
+            self.assertEqual(remotion_adapter.detect("node","chrome")["root"],root)
+            self.assertEqual(remotion_adapter.detect("node",None)["root"],root)
+
     def test_detects_consistent_local_packages_and_reports_missing(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(
             remotion_adapter.os.environ, {"STUDIO_REMOTION_ROOT": temporary}

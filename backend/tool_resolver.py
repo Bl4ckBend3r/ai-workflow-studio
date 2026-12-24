@@ -12,6 +12,11 @@ OVERRIDES = dict(ffmpeg="STUDIO_FFMPEG_PATH", ffprobe="STUDIO_FFPROBE_PATH",
                  blender="STUDIO_BLENDER_PATH")
 
 
+def data_roots():
+    custom = os.getenv("STUDIO_DATA_DIR")
+    return list(dict.fromkeys([Path(custom).resolve() if custom else ROOT/"studio-data",ROOT/"studio-data"]))
+
+
 def windows_candidates(name):
     home = Path.home()
     local = Path(os.getenv("LOCALAPPDATA") or home/"AppData"/"Local")
@@ -33,9 +38,11 @@ def windows_candidates(name):
             yield Path(data)/"chocolatey"/"bin"/exe
         yield home/"scoop"/"shims"/exe
     elif name == "blender":
-        for folder in (*program_files, local/"Programs", ROOT/"studio-data"):
+        for folder in (*program_files, local/"Programs", *data_roots()):
             yield from sorted(folder.glob("Blender Foundation/Blender */blender.exe"),reverse=True)
             yield from sorted(folder.glob("blender-*-windows-x64/blender.exe"),reverse=True)
+            yield from sorted(folder.glob("tools/blender-*/blender.exe"),reverse=True)
+            yield folder/"blender"/"blender.exe"
     elif name == "chrome":
         for folder in dict.fromkeys((*program_files,local,home/"AppData"/"Local")):
             yield folder/"Google"/"Chrome"/"Application"/"chrome.exe"

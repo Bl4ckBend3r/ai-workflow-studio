@@ -134,7 +134,7 @@ FFmpeg jest dostępny ręcznie i uruchamia się automatycznie, gdy HyperFrames l
 
 W storyboardzie lub kreatorze Smart Reel wybierz **Remotion**. Kompozycja React korzysta z tych samych szablonów, zegara, warstw i animacji Visual Engine. Przejścia pozostają częścią montażu rolki. Edytor pokazuje szkic animacji bez mediów, a po renderowaniu klip sceny jest dostępny w **Rezultatach**. Błąd lub brak Remotion przełącza scenę na HyperFrames, a następnie na uproszczony FFmpeg.
 
-Panel **Integracje** wskazuje brakujące pakiety i narzędzia. Opcjonalny runtime wymaga lokalnego Node.js, Chrome oraz zgodnych wersji 4.x `remotion`, `@remotion/bundler` i `@remotion/renderer`, a także `react` i `react-dom`. Ustaw `STUDIO_REMOTION_ROOT`, aby wskazać katalog zawierający istniejący `node_modules`. Domyślnie Studio sprawdza katalog `frontend`. Studio nie instaluje pakietów ani przeglądarki. [Dokumentacja Remotion](https://www.remotion.dev/docs/ssr) i [warunki licencji](https://www.remotion.dev/docs/license).
+Panel **Integracje** wskazuje brakujące pakiety i narzędzia. Opcjonalny runtime wymaga lokalnego Node.js, Chrome oraz zgodnych wersji 4.x `remotion`, `@remotion/bundler` i `@remotion/renderer`, a także `react` i `react-dom`. Ustaw `STUDIO_REMOTION_ROOT`, aby wskazać katalog zawierający istniejący `node_modules`. Domyślnie Studio sprawdza `frontend`, a następnie `studio-data/remotion-*` i `studio-data/remotion`. Studio nie instaluje pakietów ani przeglądarki. [Dokumentacja Remotion](https://www.remotion.dev/docs/ssr) i [warunki licencji](https://www.remotion.dev/docs/license).
 
 ### Edytor osi czasu
 
