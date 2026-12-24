@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import tempfile
 from collections import defaultdict
@@ -290,7 +291,10 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                                  text=" ".join(w["text"] for w in words))]
         if not settings.subtitles:
             captions = []
-        duplicate = settings.smartCaptions and any(cue["text"]==scene.text for cue in captions)
+        # A spoken introduction can contain the entire title, e.g. "Czy wiesz, ...".
+        duplicate = settings.smartCaptions and any(
+            re.search(r"(?<!\w)" + re.escape(scene.text.casefold()) + r"(?!\w)", cue["text"].casefold())
+            for cue in captions)
         if "text" not in declared[i] and not duplicate:
             final_layers.append(dict(role="text", start=0, end=duration, text=scene.text))
         for cue in captions:

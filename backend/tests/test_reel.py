@@ -102,6 +102,17 @@ class ReelTests(unittest.TestCase):
         original = reel.compile_scenes(legacy,scenes,[],ROOT,None,ROOT)[0]
         self.assertEqual(original["layers"][0]["text"],"Niebo")
 
+    def test_smart_captions_avoid_title_inside_narration(self):
+        scenes = storyboard.scenes_of([dict(text="Dlaczego niebo jest niebieskie?",duration=5),
+                                       dict(text="Niebo",duration=5)])
+        settings = reel.Settings(smartCaptions=True,placements=[
+            dict(scene=1,role="caption",text="Czy wiesz, dlaczego niebo jest niebieskie?",end=3.174),
+            dict(scene=2,role="caption",text="Niebosklon",end=3)])
+        first, second = reel.compile_scenes(settings,scenes,[],ROOT,None,ROOT)
+        self.assertEqual(first["layers"],[])
+        self.assertEqual(first["captions"][0]["text"],settings.placements[0].text)
+        self.assertEqual(second["layers"][0]["text"],"Niebo")
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Brak FFmpeg lub FFprobe")
     def test_all_transitions_keep_duration(self):
         import tempfile

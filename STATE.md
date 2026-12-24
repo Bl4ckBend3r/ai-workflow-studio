@@ -1,5 +1,17 @@
 # STATE – Reel Production Engine 0.3
 
+Porównanie Smart Reel na RTX 4060 Ti 16 GB. Jeden zapisany plan Bielika o niebieskim niebie, trzy sceny po 5 s i wspólny opis ruchu w pierwszej. Trzy obrazy SDXL i polski lektor przygotowane raz. Quality i Premium trafiły w cache wszystkich obrazów i dwóch scen. Poniżej czasy etapów w kolejności wykonania, bez wspólnej syntezy głosu. Szczyt VRAM całej karty podczas generowania mediów, próbkowanie co 250 ms. Przed renderowaniem zwolniono wagi ComfyUI.
+
+| Preset | Media | Render z QC | VRAM | Pierwsza scena |
+|---|---:|---:|---:|---|
+| Fast | 38,11 s | 72,31 s | 10 554 MiB | Ostry obraz i spokojny ruch kamery |
+| Quality | 19,73 s | 28,08 s | 15 662 MiB | LTX rozmył obraz i zgubił postać |
+| Premium | 25,02 s | 30,17 s | 15 865 MiB | Wan wytworzył kolorowe bloki już w źródłowym klipie |
+
+W tej próbce Fast najlepiej zachował kompozycję. Oba klipy I2V trwały 2,0625 s, po czym nastąpił wyraźny powrót do obrazu SDXL. Średnia bezwzględna różnica jasności kolejnych klatek w pierwszych 2 s (90 × 160, skala 0–255) wyniosła odpowiednio 0,62, 2,27 i 5,45. FFprobe potwierdził 720 × 1280, 360 klatek, 24 FPS i 15 s obrazu oraz dźwięku. Identyczny dekodowany głos we wszystkich próbkach, korelacja z WAV ≥0,99998 przy zerowym przesunięciu. Granice SRT zgodne z głosem do 2 ms.
+
+QC zgłosił zero ostrzeżeń i błędów mimo artefaktów oraz nakładania się tytułu na napisy. Poprawiono wykrywanie pełnego tytułu w dłuższej wypowiedzi przy smartCaptions. Dwa testy kompozycji przeszły. Próbki zachowano sprzed poprawki, bez kolejnego renderu.
+
 Integracje. Backend 0.3.0 na porcie 8000 zwracał starszy format bez `ready`. Panel obsługuje oba formaty, rozróżnia stany i zwija ścieżki. TestClient wykrył gotowe Blender i Remotion 4.0.550 oraz lokalne llama.cpp b13689 i Bielika z poprzednim testem, obecnie offline. Nowa diagnostyka wymaga restartu backendu. 16 testów Python, test JS i build przeszły.
 
 Gałąź `feature/video-workflow`. Nowy blok Produkcja rolki korzysta z typowanych portów, artefaktów i osi czasu storyboardu. Starsze grafy zachowują dotychczasowe silniki. Można przypisać obraz, wideo, tekst, lektora, muzykę, efekty, SRT i znaczniki słów do konkretnych scen.
