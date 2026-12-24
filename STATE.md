@@ -84,3 +84,7 @@ Smart Reel Fast „Dlaczego niebo jest niebieskie?”. Jedno wywołanie Claude, 
 Próbka miała powtórzone tytuły i dwa ostrzeżenia o pozycji napisów. Poprawiono liczenie tokenów cache Claude, odczyt SRT z CRLF i domyślne napisy nowych rolek Smart Reel. Cztery testy celowane i build przeszły. Próbki nie renderowano ponownie.
 
 Weryfikacja Local LLM. Porty 127.0.0.1:1234 i :8080 odrzuciły połączenia. W sprawdzonych lokalizacjach brak LM Studio, llama.cpp i modeli GGUF. RTX 4060 Ti zgłosiła 7754 MiB wolnej pamięci przed testem. Cztery testy z mockami HTTP przeszły. Inferencja i ocena polskiego scenariusza oczekują na zatwierdzenie pobrania. Bez renderu i zewnętrznych wywołań LLM.
+
+Bielik 11B v3.2 Instruct Q4_K_M i llama.cpp b13689 z CUDA 12.4 zainstalowano lokalnie w ignorowanym `studio-data/bielik-cuda-b13689`. Zweryfikowano SHA-256 trzech pobrań (7 507 935 030 B). Model i rozpakowany runtime zajmują 8 169 325 629 B. Lokalny `start-bielik.ps1` uruchamia serwer offline na 127.0.0.1:8080, z 26 warstwami GPU i kontekstem 4096. Adapter wykrył model `bielik`.
+
+Próba storyboardu przez router (22 warstwy GPU) i ponowienie przez serwer pojedynczego modelu (26) przekroczyły limit 180 s. Bez odpowiedzi JSON, oceny narracji i pomiaru tokenów/s. W drugiej próbie VRAM całej karty wyniósł 8514 MiB przed startem, maksymalnie 12 430 MiB i 8461 MiB po zamknięciu. Po błędzie routera zakończono jego osierocony proces. Bez renderów i zewnętrznych wywołań LLM.
