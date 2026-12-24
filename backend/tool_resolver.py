@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STARTUP_TOOLS = ("ffmpeg", "ffprobe", "chrome", "node", "npm", "hyperframes")
 OVERRIDES = dict(ffmpeg="STUDIO_FFMPEG_PATH", ffprobe="STUDIO_FFPROBE_PATH",
                  chrome="HYPERFRAMES_BROWSER_PATH", node="STUDIO_NODE_PATH", npm="STUDIO_NPM_PATH",
-                 blender="STUDIO_BLENDER_PATH")
+                 blender="STUDIO_BLENDER_PATH", **{"llama-server":"STUDIO_LLAMA_PATH"})
 
 
 def data_roots():
@@ -43,6 +43,11 @@ def windows_candidates(name):
             yield from sorted(folder.glob("blender-*-windows-x64/blender.exe"),reverse=True)
             yield from sorted(folder.glob("tools/blender-*/blender.exe"),reverse=True)
             yield folder/"blender"/"blender.exe"
+    elif name == "llama-server":
+        for folder in data_roots():
+            yield from sorted(folder.glob("bielik-cuda-*/runtime/llama-server.exe"), reverse=True)
+            yield folder/"llama.cpp"/"llama-server.exe"
+            yield from sorted(folder.glob("llama-*/llama-server.exe"), reverse=True)
     elif name == "chrome":
         for folder in dict.fromkeys((*program_files,local,home/"AppData"/"Local")):
             yield folder/"Google"/"Chrome"/"Application"/"chrome.exe"

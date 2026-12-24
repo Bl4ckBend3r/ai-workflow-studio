@@ -77,6 +77,12 @@ progress{accent-color:#a48bff;width:100%;height:8px;margin:12px 0}
 .quality-report summary{cursor:pointer}
 .tools-grid .tool-card{min-width:0;overflow-wrap:anywhere}
 .tool-card code{white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.tools-grid.integrations-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;align-items:start}
+.integration-card{padding:12px}
+.integration-card .tool-title{gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.integration-card p{margin:5px 0;font-size:12px}
+.integration-card summary{padding:4px 0;color:var(--muted)}
+.integration-card a{font-size:12px}
 .quality-report ul{padding-left:16px}
 .quality-report li{margin:8px 0;line-height:1.55}
 .quality-severity{font-weight:700;color:#a6bcdd}

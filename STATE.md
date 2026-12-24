@@ -1,5 +1,7 @@
 # STATE – Reel Production Engine 0.3
 
+Integracje. Backend 0.3.0 na porcie 8000 zwracał starszy format bez `ready`. Panel obsługuje oba formaty, rozróżnia stany i zwija ścieżki. TestClient wykrył gotowe Blender i Remotion 4.0.550 oraz lokalne llama.cpp b13689 i Bielika z poprzednim testem, obecnie offline. Nowa diagnostyka wymaga restartu backendu. 16 testów Python, test JS i build przeszły.
+
 Gałąź `feature/video-workflow`. Nowy blok Produkcja rolki korzysta z typowanych portów, artefaktów i osi czasu storyboardu. Starsze grafy zachowują dotychczasowe silniki. Można przypisać obraz, wideo, tekst, lektora, muzykę, efekty, SRT i znaczniki słów do konkretnych scen.
 
 HyperFrames renderuje pięć presetów z ruchem kamery i animacją tekstu. FFmpeg składa przejścia, miksuje audio i publikuje MP4. FFprobe mierzy narrację i sprawdza plik wynikowy. Dostępne są 360p, 720p i 1080p oraz 9:16, 16:9 i 1:1. Cache działa na poziomie wyrenderowanych scen. Narracja systemowa i montaż końcowy są przeliczane ponownie.

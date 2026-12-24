@@ -199,7 +199,20 @@ def health():
 
 @app.get("/api/tools")
 def tools():
-    return [*catalog.catalog(TOOLS), remotion_adapter.diagnostics()]
+    reports = [*catalog.catalog(TOOLS), remotion_adapter.diagnostics(),
+               *local_llm.diagnostics(SmartReelPlan.model_validate_json)]
+    with LOCK:
+        steps = [step for run in RUNS.values() for step in run["steps"].values()
+                 if step.get("state") == "done"]
+    tested = set()
+    for step in steps:
+        metadata = step["result"].get("metadata", {})
+        if metadata.get("cacheHits") == 0:
+            tested.update(metadata.get("sceneRenderers", []))
+    for report in reports:
+        if report["name"] in tested and report["installed"]:
+            report["tested"] = True
+    return reports
 
 
 @app.get("/api/system")

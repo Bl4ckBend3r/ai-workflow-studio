@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from backend.processes import check_cancelled
 from backend import resource_manager as resources
+from backend.tool_resolver import data_roots, resolve_tool
 
 
 class Endpoint(BaseModel):
@@ -42,9 +43,53 @@ class Endpoint(BaseModel):
         finally:
             connection.close()
 
-    def models(self):
-        rows = self.request("/v1/models")["data"]
+    def models(self, timeout=5):
+        rows = self.request("/v1/models", timeout=timeout)["data"]
         return sorted({row["id"] for row in rows if isinstance(row["id"],str) and 0<len(row["id"])<=256})
+
+
+def diagnostics(validate_plan):
+    server = resolve_tool("llama-server")
+    runtime = Path(server).parent.parent if server else None
+    folders = [runtime] if runtime else []
+    for root in data_roots():
+        folders.extend(sorted(root.glob("bielik-cuda-*"), reverse=True))
+    model = None
+    version = None
+    tested = False
+    for folder in folders:
+        candidate = folder/"bielik.gguf"
+        try:
+            with candidate.open("rb") as stream:
+                if stream.read(4) != b"GGUF":
+                    continue
+            if candidate.stat().st_size == 6724115232:
+                version = "11B v3.2 Instruct Q4_K_M"
+            model = candidate
+            if runtime == folder and (folder/"story.json").stat().st_size <= 65536:
+                validate_plan((folder/"story.json").read_bytes())
+                with (folder/"story.log").open("rb") as log:
+                    tested = b"tokens per second" in log.read(262144)
+        except (OSError, ValueError):
+            pass
+        if model:
+            break
+    endpoint = Endpoint(endpoint="http://127.0.0.1:8080/v1")
+    try:
+        models = endpoint.models(timeout=0.5)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, http.client.HTTPException):
+        models = []
+    active = any("bielik" in name.casefold() for name in models)
+    build = re.fullmatch(r"bielik-cuda-(b\d+)", runtime.name) if runtime else None
+    missing = [] if active else ["Bielik na 127.0.0.1:8080"]
+    return [
+        dict(name="llama.cpp", capability="Lokalny serwer LLM", installed=bool(server),
+             path=server, version=build[1] if build else None, tested=tested,
+             ready=bool(server and active), missing=missing if server else ["llama-server"]),
+        dict(name="Bielik", capability="Planowanie i narracja PL", installed=bool(model),
+             path=str(model) if model else None, version=version, tested=tested, ready=active,
+             missing=missing if model or active else ["bielik.gguf", *missing]),
+    ]
 
 
 class Settings(Endpoint):
