@@ -431,6 +431,7 @@ class SmartReelRequest(Proposal):
     duration: int | None = Field(default=None,ge=4,le=60,strict=True)
     language: Literal["pl-PL","en-US"] = "pl-PL"
     style: str = Field(default="Filmowy",max_length=100)
+    automatic: StrictBool = False
 
 
 class SmartReelScene(BaseModel):
@@ -462,6 +463,53 @@ def local_models(request: local_llm.Endpoint):
         raise HTTPException(502,"Sprawdź adres i działanie lokalnego serwera LLM.") from exc
 
 
+def automatic_prompt(request):
+    language = "polski" if request.language=="pl-PL" else "angielski"
+    words = max(3,round(request.duration/request.scenes*1.7))
+    return (f'Zwróć wyłącznie JSON. Rolka edukacyjna, dokładnie {request.scenes} scen. '
+            f'Język narracji: {language}. Styl: {request.style}. Temat: {request.brief}. '
+            'Zacznij od pytania, wyjaśnij przyczynę, pokaż przykład i zakończ wnioskiem. '
+            f'Napisz w każdej scenie jedno krótkie zdanie lektora, maksymalnie {words} słów. '
+            'Zachowaj ciągłość. Opisz po angielsku konkretne, różne kadry fotograficzne. '
+            'Schemat: {"style":"spójny styl po angielsku","scenes":[{"narration":"kwestia lektora",'
+            '"visualPrompt":"English shot description"}]}.')
+
+
+def normalize_production(text, request):
+    """Keep only story data. The planner cannot select executable tools or settings."""
+    data = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$","",text,flags=re.I))
+    if not isinstance(data,dict) or not isinstance(data.get("scenes"),list):
+        raise ValueError("Oczekiwano listy scen.")
+    style = data.get("style") or request.style
+    if not isinstance(style,str):
+        raise ValueError("Niepoprawny styl ujęć.")
+    shots, prompts, spoken = [], set(), set()
+    for row in data["scenes"]:
+        if isinstance(row,str):
+            row = {"narration":row,"visualPrompt":f"{request.brief}. {row}"}
+        elif isinstance(row,list) and len(row)==2:
+            row = dict(narration=row[0],visualPrompt=row[1])
+        if not isinstance(row,dict):
+            raise ValueError("Niepoprawna scena.")
+        line = row.get("narration") or row.get("text")
+        image = row.get("visualPrompt")
+        if not isinstance(line,str) or not isinstance(image,str):
+            raise ValueError("Scena wymaga wypowiedzi i opisu obrazu.")
+        line = " ".join(line.split()).strip('“”"')
+        image = " ".join(image.split())
+        if not line or not image or line.casefold() in spoken:
+            raise ValueError("Pusta lub powtórzona wypowiedź.")
+        spoken.add(line.casefold())
+        if image.casefold() in prompts:
+            angle = ("wide establishing shot","extreme macro","close-up from the side","overhead view")
+            image = f"{angle[len(shots)%len(angle)]}, {image}, {line}"
+        prompts.add(image.casefold())
+        title = row.get("text") or line
+        shots.append(SmartReelScene(text=title,narration=line,visualPrompt=image,
+                                    visualTemplate=row.get("visualTemplate"),bars=row.get("bars") or []))
+    return SmartReelPlan(style=style,scenes=shots)
+
+
 def production_prompt(request):
     language = "polski" if request.language=="pl-PL" else "angielski"
     words = max(3,round(request.duration/request.scenes*1.95))
@@ -483,6 +531,8 @@ def plan_smart_reel(request: SmartReelRequest):
         raise HTTPException(403,"Wymagana zgoda na zewnętrzne AI")
     if request.provider=="local" and not request.local:
         raise HTTPException(422,"Wybierz lokalny model i adres serwera.")
+    if request.automatic and (request.provider!="local" or not request.duration):
+        raise HTTPException(422,"Automatyczna produkcja wymaga lokalnego modelu i czasu filmu.")
     if request.duration and (request.scenes<4 or request.duration<request.scenes):
         raise HTTPException(422,"Wybierz co najmniej cztery sceny i minimum sekundę na scenę.")
     prompt = f"""Plan one short vertical reel. Return only JSON with exactly {request.scenes} scenes:
@@ -493,7 +543,7 @@ Keep the same subject and aesthetic. Mark up to {min(2,max(1,request.scenes//2))
 Return descriptions only, no code, URLs, extra keys or durations.
 User brief follows.\n"""
     def validate_plan(text):
-        plan = SmartReelPlan.model_validate_json(text)
+        plan = normalize_production(text,request) if request.automatic else SmartReelPlan.model_validate_json(text)
         if len(plan.scenes)!=request.scenes:
             raise ValueError("Niepoprawna liczba scen")
         if request.duration:
@@ -509,7 +559,9 @@ User brief follows.\n"""
                       'Schemat: {"style":"spójny styl po angielsku","scenes":[{"text":"krótki tytuł PL",'
                       '"narration":"naturalna kwestia lektora PL","visualPrompt":"obraz EN"}]}. '
                       'Bez dodatkowych kluczy. Temat: ')
-            if request.duration:
+            if request.automatic:
+                prompt = automatic_prompt(request)
+            elif request.duration:
                 prompt = production_prompt(request)
             with comfyui.GPU_LOCK:
                 def release_comfy():
@@ -517,7 +569,7 @@ User brief follows.\n"""
                     time.sleep(1)
                 return track_plan(request,lambda: local_llm.plan(
                     request.local,prompt if request.duration else prompt+request.brief,DATA/"cache"/"local-planner",validate_plan,
-                    before_inference=release_comfy))
+                    before_inference=release_comfy,scene_count=request.scenes if request.automatic else None))
         if request.duration:
             prompt = production_prompt(request)
         else:
@@ -791,7 +843,7 @@ def generate_scenes(run, nid, data, received):
     generation = scene_generator.Settings.model_validate(data.get("sceneGenerator", {}))
     populated, timeline, visuals = scene_generator.populate(
         DATA, run["id"], nid, board, inputs, params, generation.style, notify, selected,
-        production=generation.production)
+        production=generation.production,auto_check=generation.autoCheck)
     write_storyboard(folder, populated, timeline)
     metadata = dict(scenes=len(populated["scenes"]), duration=populated["duration"])
     if generation.production:
@@ -1064,6 +1116,16 @@ def start_run(request: RunRequest):
 
 def enqueue_run(run):
     with LOCK:
+        workflow = run["workflow"]
+        if (run["mode"]=="execute" and not run.get("sceneSource") and
+                any(n["data"]["kind"]=="scene_generator" and n["data"].get("sceneGenerator",{}).get("autoCheck")
+                    for n in workflow["nodes"])):
+            # A second tab or a delayed submit must not start a parallel production.
+            for existing in RUNS.values():
+                if (existing["status"] in {"queued","running"} and existing["mode"]=="execute"
+                        and not existing.get("sceneSource") and existing["order"]==run["order"]
+                        and all(existing["workflow"].get(k)==workflow.get(k) for k in ("name","nodes","edges","budget"))):
+                    return {"id":existing["id"]}
         if sum(r["status"] in {"queued","running","waiting"} for r in RUNS.values()) >= 8: raise HTTPException(429,"Too many active runs")
         RUNS[run["id"]] = run
         checkpoint(run)

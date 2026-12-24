@@ -1,6 +1,21 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {productionScenes, attachAudio} from './smartReel.mjs'
+import {productionScenes, attachAudio, reelWorkflow} from './smartReel.mjs'
+
+test('one-click production builds a named workflow without an approval gate',()=>{
+  const args = {name:'Jesień',data:{fps:24,voice:'pl-PL',format:'9:16',resolution:720},
+    scenes:[{text:'Liść',duration:5}],style:'Natural light',production:'fast',audio:{},automatic:true}
+  const edge = (source,target,sourceHandle,targetHandle)=>({source,target,sourceHandle,targetHandle})
+  const auto = reelWorkflow(args,edge)
+  assert.equal(auto.name,'Jesień')
+  assert.deepEqual(auto.nodes.map(n=>n.data.kind),['storyboard','scene_generator','reel','output'])
+  assert.deepEqual(auto.edges[0],edge('reel0','reel2','json','json'))
+  assert.ok(auto.edges.every(e=>auto.nodes.some(n=>n.id===e.source)&&auto.nodes.some(n=>n.id===e.target)))
+  assert.equal(auto.nodes[2].data.reel.showTitles,false)
+  assert.equal(auto.nodes[1].data.sceneGenerator.autoCheck,true)
+  const manual = reelWorkflow({...args,automatic:false},edge)
+  assert.equal(manual.nodes[1].data.kind,'approval')
+})
 
 test('one chart, distinct layouts, no lost frames, selective motion and imported audio',()=>{
   const bars = [{label:'Ocean',value:97},{label:'Lód',value:3}]

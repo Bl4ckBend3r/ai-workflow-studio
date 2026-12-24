@@ -178,11 +178,18 @@ def release_before_gpu():
         return
 
 
-def plan(settings, prompt, directory, validate, *, before_inference=None):
+def plan(settings, prompt, directory, validate, *, before_inference=None, scene_count=None):
     if len(prompt.encode())+settings.maxTokens+64>settings.contextLength:
         raise ValueError("Zwiększ budżet kontekstu lub zmniejsz limit odpowiedzi")
     body = dict(model=settings.model,messages=[{"role":"user","content":prompt}],
                 temperature=0,max_tokens=settings.maxTokens,response_format={"type":"json_object"})
+    if scene_count and settings.managed:
+        def obj(**properties):
+            return dict(type="object",properties=properties,required=list(properties),additionalProperties=False)
+        string = {"type":"string","minLength":1}
+        scenes = dict(type="array",items=obj(narration=string,visualPrompt=string),
+                      minItems=scene_count,maxItems=scene_count)
+        body["response_format"]["schema"] = obj(style=string,scenes=scenes)
     key = hashlib.sha256(json.dumps([settings.endpoint,settings.contextLength,body],sort_keys=True).encode()).hexdigest()
     target = directory/(key+".json")
     def generate():

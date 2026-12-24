@@ -35,6 +35,29 @@ export function productionScenes(plan, data, renderer, production) {
   return scenes
 }
 
+export function reelWorkflow({name, scenes, data, style, production, automatic, audio, budget, resourceId}, edge) {
+  const blocks = [
+    {kind:'storyboard',label:'Scenariusz i czasy scen',board:scenes},
+    {kind:'approval',label:'Akceptacja storyboardu'},
+    {kind:'scene_generator',label:'Sceny Smart Reel',sceneGenerator:{style,production,autoCheck:automatic},
+      comfy:{model:'sd_xl_base_1.0.safetensors',width:data.format==='9:16'?768:1024,
+        height:data.format==='16:9'?768:1024,steps:25,cfg:7,sampler:'euler',
+        negative:automatic?'text, watermark, logo, low quality, blurry, collage, split screen':''}},
+    {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
+      voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns',
+      fitSpeech:automatic,showTitles:!automatic,placements:[]}},
+    {kind:'output',label:'Plik MP4'}
+  ]
+  const nodes=blocks.map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))
+  const edges=automatic ? [edge('reel0','reel2','json','json')] :
+    [edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json')]
+  edges.push(edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'))
+  if (production!=='fast') edges.push(edge('reel2','reel3','video','video'))
+  edges.push(edge('reel3','reel4','video','any'))
+  attachAudio(nodes,edges,audio,edge)
+  return {name, nodes:automatic?nodes.filter(n=>n.id!=='reel1'):nodes, edges, budget, resourceId}
+}
+
 export function attachAudio(nodes, edges, files, edge) {
   const reel = nodes[3].data.reel
   const scenes = nodes[0].data.board

@@ -1,5 +1,11 @@
 # STATE – Reel Production Engine 0.3
 
+Automatyczny Smart Reel. Kreator filmów → Utwórz rolkę MP4. Domyślna ścieżka lokalna planuje, normalizuje JSON i uruchamia cztery bloki, bez ręcznego zatwierdzania scen. Bielik otrzymuje schemat ze stałą liczbą scen. Aktywne duplikaty grafu współdzielą wykonanie. Obrazy są dekodowane i sprawdzane pod kątem pustych lub powtarzanych kadrów. Dwie dodatkowe próby z innym seedem. Ręczne projekty zachowują akceptację.
+
+Test GUI „Dlaczego liście jesienią zmieniają kolor?”. Pierwsze wywołanie Bielika odrzucono z powodu formatu scen. Po poprawce jedno wywołanie (1263/350 tokenów) dało sześć ujęć. Bez zewnętrznych usług i ręcznych zmian storyboardu. W trakcie testów poprawiono nazwę grafu, anulowano zdublowane wykonanie i wznowiono po konflikcie kolejki ComfyUI. Ostateczne kliknięcie użyło planu i pięciu obrazów z cache. Zabezpieczenie przed duplikatami sprawdzono testem jednostkowym.
+
+Wynik lokalny `studio-data/auto30/runs/527926b0926d4ac7b0e632b57193da5f/reel3/video.mp4`. 30 s, 720 × 1280, 720 klatek, H.264/AAC. Zweryfikowano wszystkie ujęcia, synchronizację SRT do 2 ms i identyczność pobranego pliku. QC bez ostrzeżeń. 17 testów Python, 2 testy JS i build przeszły.
+
 Smart Reel. Kreator domyślnie proponuje 30 s, 9:16, Fast, lokalnego Bielika i polski głos. Temat, czas, język i styl trafiają do jednego planu JSON. Przed akceptacją można edytować wypowiedzi, ujęcia i usunąć wykresy. Domyślny montaż używa SDXL, ruchu kamery, przejść, grafiki i wykresów Blender, gdy plan zawiera dane liczbowe. Import muzyki i efektu używa istniejących portów audio. FFprobe mierzy głos, a FFmpeg dopasowuje tempo bez ucinania wypowiedzi. Zbyt długi tekst wymaga skrócenia.
 
 Końcowy plik lokalny `studio-data/education30/final/video.mp4` powstał po poprawce tylko sceny 2, z pięciu zachowanych klipów i tej samej ścieżki głosu. FFprobe potwierdził 30 s obrazu i dźwięku, 720 × 1280, 720 klatek, H.264/AAC. Wszystkie sześć wypowiedzi ma korelację z WAV ≥0,99998 przy zerowym przesunięciu. Granice napisów zgodne z nagraniami do 2 ms. QC bez ostrzeżeń. Na klatkach końcowych wykres i napisy są rozdzielone.

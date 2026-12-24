@@ -17,6 +17,7 @@ class Settings(BaseModel):
 
     style: str = Field(default="", max_length=900)
     production: Literal["fast","quality","premium"] | None = None
+    autoCheck: bool = False
 
 
 MOTION_MODELS = {"quality":"ltxv-2b","premium":"wan22-5b"}
@@ -36,6 +37,26 @@ def load(root, item):
 def seed_for(base, scene_id, variation):
     digest = hashlib.sha256(f"{base}:{scene_id}:{variation}".encode()).digest()
     return int.from_bytes(digest[:8], "big") % 2**53
+
+
+def check_still(path, seen):
+    """Decode even cached PNGs and reject blank or repeated shots."""
+    ffmpeg = resolve_tool("ffmpeg")
+    if not ffmpeg:
+        raise ValueError("Kontrola obrazu wymaga FFmpeg.")
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        raw = Path(tmp)/"shot.rgb"
+        run_command([ffmpeg,"-v","error","-xerror","-protocol_whitelist","file","-i",str(path),
+                     "-vf","scale=64:64:flags=area","-frames:v","1","-pix_fmt","rgb24",
+                     "-f","rawvideo",str(raw)],Path(tmp),timeout=15)
+        pixels = raw.read_bytes()
+    if len(pixels)!=64*64*3 or max(pixels)<20 or min(pixels)>235:
+        raise ValueError("Pusty obraz.")
+    if max(max(pixels[i::3])-min(pixels[i::3]) for i in range(3))<12:
+        raise ValueError("Jednolity obraz.")
+    if any(sum(abs(a-b) for a,b in zip(pixels,other)) < len(pixels)*3 for other in seen):
+        raise ValueError("Powtórzone ujęcie.")
+    seen.append(pixels)
 
 
 def verify_motion(image, clip, params):
@@ -71,7 +92,7 @@ def verify_motion(image, clip, params):
         raise ValueError("Klip zawiera tylko powtórzone klatki.")
 
 
-def populate(root, run_id, node, board, inputs, settings, style, notify, selected=None, *, production=None):
+def populate(root, run_id, node, board, inputs, settings, style, notify, selected=None, *, production=None, auto_check=False):
     """Selected IDs apply only to a previously populated board and use its linked images."""
     populated, timeline = storyboard.build(board.get("scenes"), "")
     folder = root / "runs" / run_id / node
@@ -79,6 +100,7 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
     previous = {entry["id"]: entry for entry in board["scenes"]} if selected is not None else {}
     bound = {}
     stills = {}
+    seen = []
     client = None
 
     for entry in populated["scenes"]:
@@ -114,9 +136,22 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
                     client = comfyui.Client()
                 notify(entry, "starting")
                 filename = f"scene-{index:02}.png"
-                cached = comfyui.generate(params, client, folder, root / "cache" / "comfyui",
-                                          lambda phase, position: notify(entry, phase, queue=position),
-                                          filename=filename, minimum_vram=SDXL.vram_gib if production else None)
+                for attempt in range(3 if auto_check else 1):
+                    try:
+                        cached = comfyui.generate(params, client, folder, root / "cache" / "comfyui",
+                                                  lambda phase, position: notify(entry, phase, queue=position),
+                                                  filename=filename, minimum_vram=SDXL.vram_gib if production else None)
+                        if auto_check:
+                            check_still(folder/filename, seen)
+                        break
+                    except (ValueError,RuntimeError) as exc:
+                        if not auto_check or attempt==2 or isinstance(exc,Cancelled):
+                            raise
+                        if isinstance(exc,comfyui.ComfyError) and "PNG" not in str(exc):
+                            raise
+                        notify(entry,"replacing",error=str(exc))
+                        variation += 1
+                        params = params.model_copy(update={"seed":seed_for(settings.seed,sid,variation)})
                 item = artifacts.describe(root, folder / filename, run_id, node, dict(
                     sceneId=sid, seed=params.seed, model=params.model, cacheHit=cached,
                     streams=[dict(width=params.width, height=params.height)]))

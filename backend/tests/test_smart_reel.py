@@ -10,6 +10,51 @@ from test_workflow import client
 
 
 class SmartReelTests(unittest.TestCase):
+    def test_auto_plan_guided_json_and_normalization(self):
+        body = dict(provider="local",brief="Jesień",duration=30,scenes=4,automatic=True,
+                    local=dict(endpoint="http://127.0.0.1:8080/v1",model="bielik",managed=True,contextLength=4096))
+        plan = dict(style="Golden light",scenes=[dict(narration=f" Zdanie   {i} ",visualPrompt="leaf") for i in range(4)])
+        with patch("backend.local_llm.planner_server"), \
+             patch("backend.local_llm.Endpoint.models",return_value=["bielik"]), \
+             patch("backend.local_llm.Endpoint.request",return_value={"choices":[{"message":{"content":json.dumps(plan)}}]}) as request:
+            for _ in range(2):
+                result = client.post("/api/reel/plan",json=body)
+                self.assertEqual(result.status_code,200,result.text)
+                scenes = result.json()["scenes"]
+                self.assertEqual(scenes[0]["text"],"Zdanie 0")
+                self.assertEqual(len({s["visualPrompt"] for s in scenes}),4)
+            request.assert_called_once()
+            schema = request.call_args.args[1]["response_format"]["schema"]["properties"]["scenes"]
+            self.assertEqual((schema["minItems"],schema["maxItems"]),(4,4))
+        self.assertEqual(client.post("/api/reel/plan",json=dict(body,provider="claude",consent=True)).status_code,422)
+
+    def test_concurrent_auto_submission_reuses_running_job(self):
+        workflow = dict(name="Test",nodes=[dict(id="gen",data=dict(kind="scene_generator",sceneGenerator={"autoCheck":True}))],
+                        edges=[],budget=None,resourceId="first")
+        run = dict(id="one",workflow=workflow,order=["gen"],mode="execute",status="running")
+        duplicate = dict(run,id="two",workflow=dict(workflow,resourceId="second"))
+        with patch.object(main,"RUNS",{"one":run}):
+            self.assertEqual(main.enqueue_run(duplicate),{"id":"one"})
+
+    def test_unusable_still_is_replaced_with_a_new_seed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            folder = root/"runs"/"run"/"scenes"
+            folder.mkdir(parents=True)
+            board,_ = storyboard.build([dict(text="Ocean",duration=5,visualPrompt="Sea")],"")
+            seeds = []
+            def still(params,*args,**kwargs):
+                seeds.append(params.seed)
+                (folder/kwargs["filename"]).write_bytes(png())
+            params = comfyui.Settings(model=scene_generator.SDXL.filename,width=256,height=256)
+            with patch.object(comfyui,"generate",side_effect=still), \
+                 patch.object(scene_generator,"check_still",side_effect=[ValueError("Blank"),None]):
+                result,_,files = scene_generator.populate(root,"run","scenes",board,[],params,"",Mock(),
+                                                          production="fast",auto_check=True)
+            self.assertEqual(len(set(seeds)),2)
+            self.assertEqual(result["scenes"][0]["variation"],1)
+            self.assertEqual(files[0]["metadata"]["seed"],seeds[1])
+
     def test_production_plan_cache_and_distinct_shots(self):
         body = dict(provider="local",brief="Woda",duration=30,scenes=4,style="Makro",
                     local=dict(endpoint="http://127.0.0.1:8080/v1",model="bielik",managed=True,contextLength=4096))

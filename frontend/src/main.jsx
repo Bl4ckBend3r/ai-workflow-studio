@@ -1,5 +1,5 @@
 import IntegrationCard from './IntegrationCard.jsx';
-import {productionScenes,attachAudio} from './smartReel.mjs';
+import {productionScenes,reelWorkflow} from './smartReel.mjs';
 import {integrationStatus} from './integrationStatus.mjs';
 import React,{useEffect,useMemo,useRef,useState,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -146,30 +146,20 @@ function Wizard({load,tools,active}){
   if(!automatic&&production!=='fast'&&!scenes.some(scene=>scene.motionPrompt)){
    scenes[Math.floor(scenes.length/2)].motionPrompt='Slow camera push, subtle movement, keep the same subject and lighting'
   }
-  const nodes=[{kind:'storyboard',label:'Scenariusz i czasy scen',board:scenes},
-   {kind:'approval',label:'Akceptacja storyboardu'},
-   {kind:'scene_generator',label:'Sceny Smart Reel',sceneGenerator:{style:plan.style,production},comfy:{
-    model:'sd_xl_base_1.0.safetensors',width:data.format==='9:16'?768:1024,height:data.format==='16:9'?768:1024,
-    steps:25,cfg:7,sampler:'euler'}},
-   {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
-    voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns',
-    fitSpeech:automatic,showTitles:!automatic,placements:[]}},
-   {kind:'output',label:'Plik MP4'}].map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))
-  const edges=[edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json'),
-   edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'),
-   ...(production==='fast'?[]:[edge('reel2','reel3','video','video')]),edge('reel3','reel4','video','any')]
-  attachAudio(nodes,edges,audio,edge)
-  load({name:topic,id:null,workflow:{nodes,edges,budget,resourceId:resourceId.current}})
+  const workflow=reelWorkflow({name:topic.trim(),scenes,data,style:plan.style,production,automatic,
+   audio,budget,resourceId:resourceId.current},edge)
+  return load({name:topic,id:null,workflow},automatic)
  }
  async function planReel(){
   if(provider!=='local'&&!window.confirm('Przesłać temat do '+provider+' w jednym żądaniu? CLI użyje Twojej konfiguracji i może naliczyć opłatę.'))return
   setPlanning(true);setError('')
   try{
    const plan=await api('/api/reel/plan',{method:'POST',body:JSON.stringify({provider,
-    brief:topic.trim(),style,duration:data.duration,language:data.voice==='en-US'?'en-US':'pl-PL',scenes:data.scenes,consent:provider!=='local',
+    brief:topic.trim(),style,duration:data.duration,language:data.voice==='en-US'?'en-US':'pl-PL',scenes:data.scenes,consent:provider!=='local',automatic:provider==='local',
     budget,resourceId:resourceId.current,workflowName:topic.trim(),
     ...(provider==='local'?{local}:{})})})
-   setDraft(plan)
+   if(provider==='local')await openReel(plan,true)
+   else setDraft(plan)
   }catch(error){setError(error.message)}finally{setPlanning(false)}
  }
  function manualReel(){
@@ -232,7 +222,7 @@ function Wizard({load,tools,active}){
   <label className="reel-check"><input type="checkbox" checked={!!local.releaseComfy}
    onChange={e=>configure('releaseComfy',e.target.checked)}/> Zwolnij wagi bezczynnego ComfyUI przed planowaniem</label>
  </>}</details>
- <button type="button" disabled={!validSetup||data.scenes<4||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
+ <button type="button" disabled={!validSetup||!style.trim()||data.scenes<4||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':provider==='local'?'Utwórz rolkę MP4':'Zaplanuj Smart Reel'}</button>
  {draft&&<><label>Styl ujęć<input value={draft.style} onChange={e=>setDraft({...draft,style:e.target.value})}/></label>
  <p>Przed montażem sprawdź tekst lektora. Na scenę przypada około {Math.round(data.duration/data.scenes*2)} słów.</p>
  {draft.scenes.map((scene,i)=><div key={i}><label>{i+1}. {scene.text} · lektor
@@ -241,7 +231,7 @@ function Wizard({load,tools,active}){
    onChange={e=>setDraft({...draft,scenes:draft.scenes.map((s,j)=>j===i?{...s,visualPrompt:e.target.value}:s)})}/></label>
   {scene.bars?.length>=2&&<button type="button" className="secondary" onClick={()=>setDraft({...draft,scenes:draft.scenes.map((s,j)=>j===i?{...s,bars:[]}:s)})}>
    Usuń wykres · {scene.bars.map(b=>b.label+' '+b.value+'%').join(', ')}</button>}</div>)}
- <button type="button" className="primary" disabled={!draft.style.trim()||draft.scenes.some(s=>!s.narration.trim()||!s.visualPrompt.trim())} onClick={()=>openReel(draft,true)}>Otwórz workflow Smart Reel</button></>}
+ <button type="button" className="primary" disabled={!draft.style.trim()||draft.scenes.some(s=>!s.narration.trim()||!s.visualPrompt.trim())} onClick={()=>openReel(draft)}>Otwórz workflow Smart Reel</button></>}
  {error&&<p role="alert" className="error-text">{error}</p>}</fieldset></div></form></section>
 }
 function Results({runs}){
@@ -265,7 +255,7 @@ const pages={dashboard:'Dashboard',library:'Projekty',editor:'Edytor workflow',w
 function Progress({r,total}){
  const count=Object.values(r.steps).filter(x=>['done','skipped'].includes(x.state)).length
  const phases={queued:'W kolejce',running:'Generowanie',download:'Pobieranie wyniku',cache_wait:'Oczekuje na identyczne żądanie',gpu_wait:'Oczekuje na GPU',
-  checking:'Sprawdzanie modeli i VRAM',checking_vram:'Sprawdzanie VRAM',releasing_vram:'Zwalnianie wag modelu',
+  replacing:'Ponowne generowanie obrazu',checking:'Sprawdzanie modeli i VRAM',checking_vram:'Sprawdzanie VRAM',releasing_vram:'Zwalnianie wag modelu',
   upload:'Przesyłanie obrazu do lokalnego ComfyUI',encoding:'Kodowanie MP4',
   cancel_accepted:'Wysłano anulowanie',cancel_legacy:'Zadanie w toku może pracować na starszym serwerze',
   cancel_unconfirmed:'Serwer nie potwierdził anulowania'}
@@ -539,9 +529,9 @@ function App(){
  function change(key,value){if(active)return;setNodes(old=>old.map(n=>n.id===selected?{...n,data:{...n.data,[key]:value}}:n));}
  function remove(){if(!selected||active)return;setNodes(old=>old.filter(n=>n.id!==selected));setEdges(old=>old.filter(e=>e.source!==selected&&e.target!==selected));setSelected(null);}
  async function save(){setBusy(true);setError('');try{const result=await api(savedId?`/api/workflows/${savedId}`:'/api/workflows',{method:savedId?'PUT':'POST',body:JSON.stringify(workflow())});setSavedId(result.id);setNotice('Workflow zapisany lokalnie.');await refresh();}catch(e){setError(e.message)}finally{setBusy(false)}}
- function load(item){if(active){setError('Zakończ aktywne wykonanie przed zmianą projektu.');return}sceneHistory.current.clear();setBudget(item.workflow.budget||{});resourceId.current=item.workflow.resourceId||item.id||crypto.randomUUID();const w=normalize(item.workflow);setName(item.name);setSavedId(item.id);setNodes(w.nodes);setEdges(w.edges);setSelected(w.nodes[0]?.id||null);setRun(null);setRunId(null);setView('editor');setNotice('')}
+ function load(item,produce=false){if(active){setError('Zakończ aktywne wykonanie przed zmianą projektu.');return}sceneHistory.current.clear();setBudget(item.workflow.budget||{});resourceId.current=item.workflow.resourceId||item.id||crypto.randomUUID();const w=normalize(item.workflow);setName(item.name);setSavedId(item.id);setNodes(w.nodes);setEdges(w.edges);setSelected(w.nodes[0]?.id||null);setRun(null);setRunId(null);setView('editor');setNotice('');if(produce===true)return start('execute',item.workflow)}
  function newProject(){if(active)return;if(!window.confirm('Utworzyć nowy workflow? Niezapisane zmiany zostaną utracone.'))return;sceneHistory.current.clear();setBudget({});resourceId.current=crypto.randomUUID();setSavedId(null);setName('Nowy workflow');setNodes([{...initial[0],position:{x:100,y:100},data:{kind:'brief',label:'Brief projektu',text:''}}]);setEdges([]);setSelected('brief');setRun(null);setRunId(null);setView('editor')}
- async function start(mode){setBusy(true);setError('');setRun(null);setRunId(null);setShowExecute(false);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({workflow:workflow(),mode,allow_external_ai:mode==='execute'&&allowAI})});setRunId(r.id);setDrawer(true);setNotice('');}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function start(mode,automaticWorkflow){setBusy(true);setError('');setRun(null);setRunId(null);setShowExecute(false);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({workflow:automaticWorkflow||workflow(),mode,allow_external_ai:!automaticWorkflow&&mode==='execute'&&allowAI})});setRunId(r.id);setDrawer(true);setNotice('');}catch(e){setError(e.message)}finally{setBusy(false)}}
  async function regenerate(sourceId,nodeId,scenes){
   setBusy(true);setError('')
   try{
