@@ -1,8 +1,9 @@
 """Pass validated scene data to a fixed, local Blender script."""
 import json
+import time
 from pathlib import Path
 
-from backend import reel_fallback, visual_engine
+from backend import reel_fallback, visual_engine, resource_manager as resources
 from backend.processes import run_command
 
 SCRIPT = Path(__file__).with_name("blender_scene.py")
@@ -21,7 +22,11 @@ def render(scene, folder, tools, size, fps, preset, subtitles):
     (folder/"scene.json").write_text(json.dumps(data),encoding="utf-8")
     args = [tools["blender"],"--background","--factory-startup","--disable-autoexec",
             "--python-exit-code","1","--python",str(SCRIPT)]
+    start = time.monotonic()
     run_command(args,folder,timeout=420)
+    if (folder/"device.txt").is_file() and (folder/"device.txt").read_text(encoding="utf-8")!="CPU":
+        if (usage := resources.active.get()) is not None:
+            usage["gpuSeconds"] += round(time.monotonic()-start,3)
     if not all((folder/f"frame-{n:04}.png").is_file() for n in range(1,scene["frames"]+1)):
         raise ValueError("Blender nie dostarczył wszystkich klatek")
     reel_fallback.render(scene,folder,tools["ffmpeg"],size,fps,preset,subtitles,foreground=True)

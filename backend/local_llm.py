@@ -3,13 +3,13 @@ import hashlib
 import http.client
 import json
 import re
-import tempfile
 import time
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from backend.processes import check_cancelled
+from backend import resource_manager as resources
 
 
 class Endpoint(BaseModel):
@@ -85,29 +85,24 @@ def release_before_gpu():
 
 
 def plan(settings, prompt, directory, validate):
-    global pending
     if len(prompt.encode())+settings.maxTokens+64>settings.contextLength:
         raise ValueError("Zwiększ budżet kontekstu lub zmniejsz limit odpowiedzi")
     body = dict(model=settings.model,messages=[{"role":"user","content":prompt}],
                 temperature=0,max_tokens=settings.maxTokens,response_format={"type":"json_object"})
     key = hashlib.sha256(json.dumps([settings.endpoint,settings.contextLength,body],sort_keys=True).encode()).hexdigest()
-    directory.mkdir(parents=True,exist_ok=True)
     target = directory/(key+".json")
-    if target.is_file() and target.resolve()==target:
-        try:
-            return validate(target.read_text(encoding="utf-8"))
-        except (ValueError,OSError):
-            pass
-    if settings.model not in settings.models():
-        raise ValueError("Wybrany model nie jest dostępny na lokalnym serwerze")
-    check_cancelled()
-    answer = settings.request("/v1/chat/completions",body,timeout=180)["choices"][0]
-    pending = (settings,time.monotonic()) if settings.release else None
-    if answer.get("finish_reason")=="length":
-        raise ValueError("Odpowiedź obcięta. Zwiększ limit tokenów.")
-    result = validate(answer["message"]["content"])
-    with tempfile.TemporaryDirectory(dir=directory) as tmp:
-        path = Path(tmp)/"plan.json"
-        path.write_text(result.model_dump_json(),encoding="utf-8")
-        path.replace(target)
-    return result
+    def generate():
+        global pending
+        if settings.model not in settings.models():
+            raise ValueError("Wybrany model nie jest dostępny na lokalnym serwerze")
+        check_cancelled()
+        call = resources.start("local",prompt,settings.maxTokens)
+        response = settings.request("/v1/chat/completions",body,timeout=180)
+        pending = (settings,time.monotonic()) if settings.release else None
+        answer = response["choices"][0]
+        text = answer["message"]["content"]
+        resources.finish(call,text,response.get("usage"))
+        if answer.get("finish_reason")=="length":
+            raise ValueError("Odpowiedź obcięta. Zwiększ limit tokenów.")
+        return text
+    return resources.cached_plan(target,validate,generate,prompt)

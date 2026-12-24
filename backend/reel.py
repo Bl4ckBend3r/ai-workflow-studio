@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend import acceleration, artifacts, blender_adapter, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
+from backend import resource_manager as resources
 from backend.processes import Cancelled, check_cancelled, run_command
 
 SECONDS = Annotated[float, Field(ge=0, le=600, allow_inf_nan=False)]
@@ -472,6 +473,8 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
         if renderer=="blender" and target.with_suffix(".device").is_file():
             scene["device"] = target.with_suffix(".device").read_text(encoding="utf-8").strip()
         hits += int(cached)
+        if cached:
+            resources.hit("scene")
         clip = folder/f"clip-{scene['scene']:02}.mp4"
         clip.unlink(missing_ok=True)
         try:
@@ -548,7 +551,8 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
         return dict(encoder=default_encoder, encoderFallback=False)
     if acceleration.nvenc_status(ffmpeg,folder)["state"] == "ready":
         try:
-            encode("h264_nvenc")
+            with resources.measure("gpuSeconds"):
+                encode("h264_nvenc")
             return dict(encoder="h264_nvenc", encoderFallback=False)
         except Cancelled:
             raise

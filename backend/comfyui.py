@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.processes import Cancelled, cancel_event, check_cancelled
 from backend import local_llm
+from backend import resource_manager as resources
 
 DEFAULT = "http://127.0.0.1:8188"
 PNG_LIMIT = 32 * 1024**2
@@ -379,7 +380,8 @@ def gpu_job(client, model, progress, *, minimum=None, release_retained=False):
             if free<minimum*GIB:
                 raise ValueError(f"Wolny VRAM: {free/GIB:.1f} GiB. Szacunek: {minimum} GiB. Zmniejsz rozdzielczość, FPS lub czas.")
         GPU_MODELS[client.origin] = model
-        yield
+        with resources.measure("gpuSeconds"):
+            yield
 
 
 def generate(settings, client, folder, cache, progress, *, filename="image.png", minimum_vram=None):
@@ -399,6 +401,7 @@ def generate(settings, client, folder, cache, progress, *, filename="image.png",
                 pass
             else:
                 write_png(output,data)
+                resources.hit("gpu")
                 return True
         with gpu_job(client,settings.model,progress,minimum=minimum_vram,release_retained=minimum_vram is not None):
             infer(settings, client, target, output, progress)

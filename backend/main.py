@@ -5,6 +5,8 @@ from backend import acceleration, artifacts, catalog, comfyui, film, image_video
 from http.client import HTTPException as HTTPClientError
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
+from backend import resource_manager as resources
+import hashlib
 import html
 import json
 import zipfile
@@ -61,6 +63,8 @@ async def local_writes(request: Request, call_next):
 
 class Workflow(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    resourceId: str | None = Field(default=None,pattern=r"^[a-zA-Z0-9_-]{1,80}$")
+    budget: resources.Budget | None = None
     nodes: list[dict] = Field(max_length=100)
     edges: list[dict] = Field(max_length=300)
 
@@ -89,6 +93,7 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL)")
 
         db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS planner_usage (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)")
 
 init_db()
 
@@ -337,7 +342,8 @@ def history():
 
 
 def public_run(run: dict):
-    exposed = {k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai", "sceneSource"}}
+    exposed = {k: v for k, v in run.items() if k not in {"workflow", "order", "position", "allow_external_ai", "sceneSource","agentAnswers"}}
+    exposed["resourceId"] = run["workflow"].get("resourceId")
     return json.loads(json.dumps(dict(exposed,total=len(run["order"]))))
 
 
@@ -350,10 +356,13 @@ def run_agent(provider: str, prompt: str, folder: Path):
     binary = resolve_tool(provider)
     if not binary: raise RuntimeError(f"{provider} CLI not found; configure it first")
     if provider == "claude":
-        args = [binary, "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan"]
+        args = [binary, "-p", "--output-format", "json", "--tools", "", "--disallowedTools", "mcp__*", "--permission-mode", "plan"]
     else:
-        args = [binary, "--ask-for-approval", "never", "-c", "features.shell_tool=false", "-c", "mcp_servers={}", "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"]
-    result = subprocess_checked(args, folder, stdin=prompt, timeout=180)
+        args = [binary, "--ask-for-approval", "never", "-c", "features.shell_tool=false", "-c", "mcp_servers={}", "exec", "--json", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "-"]
+    call = resources.start(provider,prompt)
+    raw = subprocess_checked(args, folder, stdin=prompt, timeout=180)
+    result, usage = resources.cli_result(provider,raw)
+    resources.finish(call,result,usage)
     if not result: raise RuntimeError("Agent returned no text")
     return {"text": result[:16000], "note": f"Response from {provider} (planning only)"}
 
@@ -362,6 +371,41 @@ class Proposal(BaseModel):
     provider: Literal["claude","codex"]
     brief: str = Field(min_length=1,max_length=4000)
     consent: StrictBool = False
+    budget: resources.Budget | None = None
+    resourceId: str | None = Field(default=None,pattern=r"^[a-zA-Z0-9_-]{1,80}$")
+    workflowName: str = Field(default="Planer",max_length=100)
+
+
+@app.get("/api/resources/plans")
+def planner_usage():
+    with closing(sqlite3.connect(DB)) as db:
+        return [json.loads(row[0]) for row in db.execute("SELECT snapshot FROM planner_usage ORDER BY rowid DESC")]
+
+
+def track_plan(request, execute):
+    usage = resources.ledger(request.budget.model_dump() if request.budget else None)
+    context = resources.active.set(usage)
+    try:
+        return execute()
+    except resources.BudgetExceeded as exc:
+        raise HTTPException(429,str(exc)) from exc
+    finally:
+        resources.active.reset(context)
+        if usage["calls"] or usage["cache"]:
+            row = dict(id=uuid.uuid4().hex,name=request.workflowName,resourceId=request.resourceId,
+                       started=time.time(),resources=usage,provider=request.provider)
+            with closing(sqlite3.connect(DB)) as db, db:
+                db.execute("INSERT INTO planner_usage VALUES (?,?)",(row["id"],json.dumps(row)))
+
+
+def external_plan(provider, prompt, validate, *, cache=True):
+    key = hashlib.sha256(json.dumps([provider,prompt]).encode()).hexdigest()
+    def generate():
+        with tempfile.TemporaryDirectory(dir=DATA) as folder:
+            return run_agent(provider,prompt,Path(folder))["text"]
+    if not cache:
+        return validate(generate())
+    return resources.cached_plan(DATA/"cache"/"planner"/(key+".json"),validate,generate,prompt)
 
 
 class SmartReelRequest(Proposal):
@@ -422,10 +466,9 @@ User brief follows.\n"""
             prompt = prompt.replace('"text":"short Polish narration"',
                                     '"text":"krótki tytuł po polsku","narration":"naturalny tekst lektora po polsku"')
             with comfyui.GPU_LOCK:
-                return local_llm.plan(request.local,prompt+request.brief,DATA/"cache"/"local-planner",validate_plan)
-        with tempfile.TemporaryDirectory(dir=DATA) as folder:
-            answer = run_agent(request.provider,prompt+request.brief,Path(folder))
-        return validate_plan(answer["text"])
+                return track_plan(request,lambda: local_llm.plan(
+                    request.local,prompt+request.brief,DATA/"cache"/"local-planner",validate_plan))
+        return track_plan(request,lambda: external_plan(request.provider,prompt+request.brief,validate_plan))
     except (ValueError,TypeError,KeyError,IndexError) as exc:
         if request.provider=="local" and type(exc) is ValueError:
             raise HTTPException(422,str(exc)) from exc
@@ -469,9 +512,8 @@ animation Typografia, 2D, Motion Graphics, Infografika, Parallax 2.5D or Izometr
 Use only text and parameters, no code or URLs.
 User brief follows.\n"""
     try:
-        with tempfile.TemporaryDirectory(dir=DATA) as folder:
-            answer=run_agent(request.provider,prompt+request.brief,Path(folder))
-        return proposal_graph(json.loads(answer["text"]))
+        return track_plan(request,lambda: external_plan(request.provider,prompt+request.brief,
+            lambda answer:proposal_graph(json.loads(answer)),cache=bool(request.resourceId)))
     except (ValueError,TypeError,KeyError,AttributeError) as exc:
         raise HTTPException(422,"Agent zwrócił nieprawidłowy plan. Doprecyzuj opis i spróbuj ponownie.") from exc
     except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
@@ -711,6 +753,7 @@ def advance(run_id: str):
         event = threading.Event()
         WORKERS[run_id] = event
     context = cancel_event.set(event)
+    usage_context = resources.active.set(run.setdefault("resources",resources.ledger(run["workflow"].get("budget"))))
     try:
         workflow = run["workflow"]
         nodes = {n["id"]:n for n in workflow["nodes"]}
@@ -867,13 +910,26 @@ def advance(run_id: str):
                 return
             elif kind == "agent":
                 provider = data.get("provider", "manual")
-                prompt = (data.get("text", "") + "\n\nContext:\n" + previous)[:24000]
-                if provider != "manual" and not run["allow_external_ai"]: raise RuntimeError("External AI not authorized; use manual or explicitly enable it before running")
+                instruction = data.get("text","")
+                prompt = (instruction + "\n\nContext:\n" + previous)[:24000]
+                if provider!="manual" and (not previous or instruction.strip()==previous.strip()):
+                    prompt = instruction or previous
                 folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
-                result = run_agent(provider,prompt,folder)
+                if nid in run.get("agentAnswers",{}):
+                    result = run["agentAnswers"][nid].copy()
+                    resources.hit("agent")
+                else:
+                    if provider != "manual" and not run["allow_external_ai"]:
+                        raise RuntimeError("External AI not authorized; use manual or explicitly enable it before running")
+                    result = run_agent(provider,prompt,folder)
+                    if provider!="manual":
+                        with LOCK:
+                            run.setdefault("agentAnswers",{})[nid] = result.copy()
+                            checkpoint(run)
             elif kind == "video":
                 folder=DATA / "runs" / run_id / nid; folder.mkdir(parents=True,exist_ok=True)
-                result = render_video(data,previous,folder,run_id,nid)
+                with resources.measure("renderSeconds"):
+                    result = render_video(data,previous,folder,run_id,nid)
             elif kind == "reel":
                 folder = DATA / "runs" / run_id / nid
                 folder.mkdir(parents=True, exist_ok=True)
@@ -882,10 +938,12 @@ def advance(run_id: str):
                 if source and source.get("render"):
                     selection = SceneRender.model_validate(source["render"])
                     received = scene_render_inputs(source["run"], nid, selection.mediaRun)
-                    metadata, extra = reel.render(selection.settings,received,DATA,folder,
-                                                  selected=(selection.index,selection.scene))
+                    with resources.measure("renderSeconds"):
+                        metadata, extra = reel.render(selection.settings,received,DATA,folder,
+                                                      selected=(selection.index,selection.scene))
                 else:
-                    metadata, extra = reel.render(settings, received, DATA, folder)
+                    with resources.measure("renderSeconds"):
+                        metadata, extra = reel.render(settings, received, DATA, folder)
                 fallback_count = metadata.get("rendererFallbacks", 0)
                 fallback = f" · zastąpiono renderer w {fallback_count} scenach" if fallback_count else ""
                 engines = metadata.get("sceneRenderers", [])
@@ -914,6 +972,7 @@ def advance(run_id: str):
             with LOCK:
                 if run["status"]=="cancelled": return
                 run["steps"][nid].update(state="done",input=previous,result=result)
+                run.get("agentAnswers",{}).pop(nid,None)
                 run["position"] += 1
                 checkpoint(run)
         with LOCK:
@@ -932,6 +991,7 @@ def advance(run_id: str):
 
             checkpoint(run)
     finally:
+        resources.active.reset(usage_context)
         cancel_event.reset(context)
         with LOCK:
             if WORKERS.get(run_id) is event:
@@ -1045,13 +1105,14 @@ def retry(run_id: str):
         run=RUNS.get(run_id)
         if not run or run["status"]!="failed" or run["position"]>=len(run["order"]):
             raise HTTPException(409,"Nie można wznowić")
-        if any(n["data"]["kind"]=="agent" and n["data"].get("provider","manual")!="manual"
+        remaining = set(run["order"][run["position"]:])-run.get("agentAnswers",{}).keys()
+        if any(n["id"] in remaining and n["data"]["kind"]=="agent" and n["data"].get("provider","manual")!="manual"
                for n in run["workflow"]["nodes"]):
             raise HTTPException(409,"Agent zewnętrzny wymaga nowego uruchomienia i zgody")
         if sum(r["status"] in {"queued","running","waiting"} for r in RUNS.values()) >= 8:
             raise HTTPException(429,"Limit aktywnych wykonań")
         run.pop("error",None)
-        run.update(status="queued")
+        run.update(status="queued",allow_external_ai=False)
         checkpoint(run)
     threading.Thread(target=advance,args=(run_id,),daemon=True).start()
     return {"status":"queued"}
@@ -1170,7 +1231,7 @@ def safe_config(w):
                       **({"textVideo":image_video.TextSettings.model_validate(n["data"].get("textVideo",{})).model_dump()}
                          if n["data"]["kind"]=="text_to_video" else {})}}
              for n in w["nodes"]]
-    return {"name":w["name"],"nodes":nodes,"edges":[
+    return {"name":w["name"],"resourceId":w.get("resourceId"),"nodes":nodes,"edges":[
         {k:e[k] for k in ("source","target","sourceHandle","targetHandle") if e.get(k)} for e in w["edges"]]}
 
 
@@ -1190,10 +1251,15 @@ def archive(run_id: str | None = None, project: bool = False):
         with zipfile.ZipFile(target,"w",allowZip64=True) as z:
             for run in runs:
                 prefix = run["id"] + "/"
-                config = json.dumps(safe_config(run["workflow"]), ensure_ascii=False)
+                project_data = safe_config(run["workflow"])
+                config = json.dumps(project_data, ensure_ascii=False)
                 if SENSITIVE.search(config):
                     raise HTTPException(409,"Eksport zablokowany. Sprawdź dane poufne w projekcie.")
                 if project:
+                    budget = resources.Budget.model_validate(run["workflow"].get("budget") or {})
+                    if limits := budget.model_dump(exclude_none=True):
+                        project_data["budget"] = limits
+                        config = json.dumps(project_data,ensure_ascii=False)
                     z.writestr(prefix+"workflow.json",config)
                 for nid, step in run["steps"].items():
                     result = step.get("result",{})

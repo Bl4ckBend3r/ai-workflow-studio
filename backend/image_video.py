@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import comfyui, media, model_manager, reel, storyboard
+from backend import comfyui, media, model_manager, reel, storyboard, resource_manager as resources
 from backend.processes import check_cancelled, run_command
 from backend.tool_resolver import resolve_tool
 
@@ -216,6 +216,7 @@ def generate(settings, client, root, folder, item, progress, *, release_retained
                 pass
             else:
                 shutil.copyfile(target,output)
+                resources.hit("gpu")
                 return dict(info,cacheHit=True)
         with comfyui.gpu_job(client,model.filename,progress,minimum=settings.estimated_gib(model),
                             release_retained=release_retained):

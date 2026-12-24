@@ -76,3 +76,5 @@ Quality Control Engine 1.0 dodaje raporty scen, nawigację oraz lokalne poprawki
 Blender Engine 1.0. Smart Reel i Edytor scen obsługują typografię, model produktu, wykresy i abstrakcję 3D. Render Cycles używa GPU lub CPU, a FFmpeg składa tła i napisy. Blender 4.5.3 LTS w studio-data wyrenderował wykres na OptiX. FFprobe potwierdził 12 klatek w 0,5 s, a ponowienie użyło cache. Pozostałe szablony sprawdzono w testach konfiguracji.
 
 Smart Reel obsługuje lokalne API OpenAI na pętli zwrotnej, wybór modelu, polską narrację, budżet kontekstu, limit odpowiedzi i cache zweryfikowanych planów. Opcjonalne zwalnianie modelu przed kolejnym zadaniem ComfyUI obsługuje LM Studio i router llama.cpp. Testy z mockami HTTP, bez rzeczywistej inferencji.
+
+Token & Resource Manager 1.0 zapisuje wywołania i metryki w SQLite. Historia grupuje zużycie według workflow, wykonania i dostawcy. Budżety planowania i wykonania są osobne. CLI podlega kontroli przed wywołaniem. Czas GPU jest czasem ściennym zadań, oszczędzone tokeny są szacowane. Testy z mockami potwierdziły cache i wznowienie bez ponowienia agenta.

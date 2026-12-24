@@ -106,6 +106,14 @@ W **Smart Reel** wybierz **Lokalny LLM**, podaj adres HTTP na pętli zwrotnej (n
 
 Opcjonalna zgoda pozwala zwolnić użyty model przed kolejnym zadaniem ComfyUI w ciągu 30 minut. Wymaga rozpoznania aktywnej instancji [LM Studio](https://lmstudio.ai/docs/developer/rest/unload) lub modelu w [routerze llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md). Serwer bez obsługi zwalniania pozostaje dostępny do planowania.
 
+### Token & Resource Manager
+
+W **Ustawieniach** ustaw budżet bieżącego workflow. Formularze planowania mają własne limity. Puste pole oznacza brak limitu, a zero blokuje nowe wywołania. Budżet obowiązuje osobno dla każdego planowania i wykonania. Wznowienie korzysta z pozostałego budżetu tego samego wykonania. Trafienie w cache nie zużywa zapytania.
+
+**Historia** pokazuje zużycie według projektu, wykonania i dostawcy. Tokeny raportowane przez dostawcę są oznaczone jako dokładne. Przy braku licznika Studio szacuje jeden token na trzy bajty UTF-8. Brak odpowiedzi pozostawia liczbę tokenów wyjściowych nieznaną. Limit tokenów jest kontrolą przed wywołaniem, a nie twardym limitem naliczania przez CLI. Lokalny planer dodatkowo rezerwuje skonfigurowany limit odpowiedzi.
+
+Czas GPU oznacza czas ścienny zadań ComfyUI, renderu Blender na GPU i kodowania NVENC. Czasy mogą pokrywać się z czasem renderu. Oszczędności cache obejmują pominięte operacje i szacowane tokeny planera. Wznowienie nie uruchamia ponownie zakończonych agentów. Nowe zewnętrzne wywołania wymagają oddzielnej zgody.
+
 ### Visual Engine 1.0
 
 W **Storyboardzie** otwórz **Animacja sceny**, wybierz jeden z ośmiu szablonów i dostosuj tempo ruchu, kamerę, nakładkę, typografię, paletę oraz przejście. W infografice możesz podać etykiety i wartości procentowe. Podgląd odtwarza zapętloną próbkę szablonu bez mediów, korzystając z tej samej kompozycji co HyperFrames.
