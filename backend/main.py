@@ -863,7 +863,8 @@ def advance(run_id: str):
                 fallback_count = metadata.get("rendererFallbacks", 0)
                 fallback = f" · zastąpiono renderer w {fallback_count} scenach" if fallback_count else ""
                 engines = metadata.get("sceneRenderers", [])
-                names = {"classic":"HyperFrames","hyperframes-2":"HyperFrames","remotion":"Remotion","ffmpeg":"FFmpeg"}
+                names = {"classic":"HyperFrames","hyperframes-2":"HyperFrames","remotion":"Remotion",
+                         "blender":"Blender","ffmpeg":"FFmpeg"}
                 label = " + ".join(dict.fromkeys(names[engine] for engine in engines)) or "HyperFrames"
                 counts = metadata.get("qualityReport",{}).get("counts",{})
                 warnings = counts.get("warning",0)+counts.get("error",0)

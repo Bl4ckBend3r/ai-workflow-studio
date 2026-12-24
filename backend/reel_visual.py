@@ -107,7 +107,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
     bg, accent, ink = preset.colors
     font = preset.font
     visual = scene.get("visual")
-    engine2 = visual is not None and visual.get("renderer") in {"hyperframes-2","remotion"}
+    engine2 = visual is not None and visual.get("renderer") in {"hyperframes-2","remotion","blender"}
     template = visual["template"] if visual else ""
     if visual:
         bg, accent, ink = CATALOG["palettes"][visual["palette"]]["colors"]

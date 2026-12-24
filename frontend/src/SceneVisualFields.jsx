@@ -11,7 +11,13 @@ const controls = [
 ]
 
 const renderers = {auto:'Automatycznie według sceny', 'hyperframes-2':'HyperFrames 2.0',
-  classic:'HyperFrames klasyczny',remotion:'Remotion',ffmpeg:'FFmpeg · uproszczona scena'}
+  classic:'HyperFrames klasyczny',remotion:'Remotion',blender:'Blender 3D',ffmpeg:'FFmpeg · uproszczona scena'}
+const blenderOptions = [
+  ['template','Szablon 3D',{auto:'Według sceny',typography:'Typografia',product:'Prezentacja produktu',
+    chart:'Wykres',abstract:'Abstrakcja'}],
+  ['device','Urządzenie',{auto:'Automatycznie',gpu:'GPU z rezerwą CPU',cpu:'CPU'}],
+  ['camera','Kamera 3D',{orbit:'Orbita',push:'Zbliżenie',static:'Stała'}],
+]
 const treatments = [
   ['mask','Maska tła',{full:'Pełny kadr',rounded:'Zaokrąglona',diagonal:'Ukośna',oval:'Owalna'}],
   ['gradient','Gradient',{none:'Wyłączony',shade:'Przyciemnienie od dołu',spotlight:'Światło punktowe'}],
@@ -103,6 +109,18 @@ export default function SceneVisualFields({scene, api, change}) {
       <label>Renderer sceny<select value={visual.renderer || 'classic'} onChange={event=>edit('renderer',event.target.value)}>
         {Object.entries(renderers).map(([key,title])=><option key={key} value={key}>{title}</option>)}
       </select></label>
+      {visual.renderer==='blender'&&<div className="two">
+        {blenderOptions.map(([key,title,choices])=><label key={key}>{title}
+          <select value={visual.blender?.[key] || Object.keys(choices)[0]}
+            onChange={event=>edit('blender',{...visual.blender,[key]:event.target.value})}>
+            {Object.entries(choices).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          </select></label>)}
+        {[['depth','Głębokość',.15,.02,.6,.01],['spin','Obroty',1,-3,3,.1],['samples','Próbki',4,1,32,1]]
+          .map(([key,title,initial,min,max,step])=><label key={key}>{title}
+            <input type="number" min={min} max={max} step={step} value={visual.blender?.[key] ?? initial}
+              onChange={event=>edit('blender',{...visual.blender,[key]:event.target.valueAsNumber})}/>
+          </label>)}
+      </div>}
       <div className="two">{controls.map(([field,label,choices])=><label key={field}>{label}
         <select value={visual[field] || ''} onChange={event=>edit(field,event.target.value || null)}>
           <option value="">Z szablonu</option>
@@ -120,6 +138,8 @@ export default function SceneVisualFields({scene, api, change}) {
         <button type="button" className="secondary" disabled={bars.length>=5}
           onClick={()=>edit('bars',[...bars,{label:'',value:0}])}>Dodaj słupek</button>
       </details>
+      {visual.renderer==='blender'&&<LayerMotion label="Klatki kluczowe tytułu 3D" motion={visual.motion?.title}
+        update={value=>updateMotion('title',value)}/>}
       {['auto','hyperframes-2','remotion'].includes(visual.renderer) && <details>
         <summary>Warstwy i klatki kluczowe</summary>
         <div className="two">{treatments.map(([key,title,choices])=><label key={key}>{title}
@@ -156,7 +176,7 @@ export default function SceneVisualFields({scene, api, change}) {
       {error && <p role="alert" className="error-text">{error}</p>}
       {preview?.version===version && <>
         <p className="subtle">{catalog.templates[preview.template]?.label} · {renderers[preview.renderer]} ·
-          {preview.renderer==='remotion'?' szkic Visual Engine bez mediów':' próbka bez mediów'}</p>
+          {['remotion','blender'].includes(preview.renderer)?' szkic Visual Engine bez mediów':' próbka bez mediów'}</p>
         <iframe title="Podgląd animacji sceny" className="scene-visual-preview" sandbox="allow-scripts"
           srcDoc={preview.html} width={preview.width} height={preview.height}/>
       </>}

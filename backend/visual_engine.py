@@ -59,6 +59,16 @@ class Treatment(BaseModel):
     parallax: float | None = Field(default=None, ge=0, le=1)
 
 
+class BlenderOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    template: Literal["auto","typography","product","chart","abstract"] = "auto"
+    device: Literal["auto","cpu","gpu"] = "auto"
+    depth: float = Field(default=.15,ge=.02,le=.6)
+    spin: float = Field(default=1,ge=-3,le=3)
+    camera: Literal["static","orbit","push"] = "orbit"
+    samples: int = Field(default=4,ge=1,le=32)
+
+
 class Options(BaseModel):
     model_config = ConfigDict(extra="forbid")
     template: str = "auto"
@@ -70,7 +80,8 @@ class Options(BaseModel):
     palette: str | None = None
     transition: str | None = None
     bars: list[Bar] = Field(default_factory=list,max_length=5)
-    renderer: Literal["auto", "classic", "hyperframes-2", "remotion", "ffmpeg"] | None = None
+    renderer: Literal["auto", "classic", "hyperframes-2", "remotion", "blender", "ffmpeg"] | None = None
+    blender: BlenderOptions | None = None
     safeZones: bool = True
     motion: dict[Literal["media", "title", "overlay", "chart", "counter"], Motion] = Field(default_factory=dict)
     counter: Counter | None = None
@@ -120,17 +131,23 @@ def resolve(options, text, prompt=""):
                               "modern-motion-graphics", "product-showcase"}
     if options.renderer == "ffmpeg":
         visual.update(renderer="ffmpeg", safeZones=options.safeZones)
-    if options.renderer in {"hyperframes-2","remotion"} or (
+    if options.renderer in {"hyperframes-2","remotion","blender"} or (
         options.renderer == "auto" and (structured or options.bars or options.motion or options.counter
                                         or options.treatment or template == "parallax")
     ):
         default = dict(mask="rounded" if template == "product-showcase" else "full",
                        gradient="spotlight" if template == "modern-motion-graphics" else "shade",
                        shadow="soft", parallax=.65 if template == "parallax" else 0)
-        visual.update(renderer="remotion" if options.renderer == "remotion" else "hyperframes-2",
+        visual.update(renderer=options.renderer if options.renderer in {"remotion","blender"} else "hyperframes-2",
                       safeZones=options.safeZones,
                       motion={layer: motion.model_dump() for layer, motion in options.motion.items()},
                       counter=options.counter.model_dump() if options.counter else None,
                       treatment=dict(default, **(options.treatment.model_dump(exclude_none=True)
                                                  if options.treatment else {})))
+    if options.renderer=="blender":
+        config = (options.blender or BlenderOptions()).model_dump()
+        if config["template"]=="auto":
+            config["template"] = {"product-showcase":"product","animated-infographics":"chart",
+                                  "modern-motion-graphics":"abstract"}.get(template,"typography")
+        visual["blender"] = config
     return visual

@@ -5,13 +5,17 @@ from backend import reel_quality
 from backend.processes import run_command
 
 
-def render(scene, folder, ffmpeg, size, fps, preset, subtitles):
+def render(scene, folder, ffmpeg, size, fps, preset, subtitles, *, foreground=False):
     width, height = size
     duration = scene["duration"]
     args = [ffmpeg,"-v","error","-y","-filter_complex_threads","1","-f","lavfi","-i",
             f"color=c=0x{preset.colors[0][1:]}:s={width}x{height}:r={fps}:d={duration}"]
     filters, previous = [], "0:v"
     media = [layer for layer in scene["layers"] if layer["role"] in {"image","video"}]
+    if foreground and scene["visual"]["blender"]["template"]=="product":
+        product = next((layer for layer in media if layer["role"]=="image" and not layer.get("graphic")),None)
+        if product:
+            media.remove(product)
     for i, layer in enumerate(media, 1):
         image = layer["role"] == "image"
         args += ["-protocol_whitelist","file"]
@@ -29,6 +33,11 @@ def render(scene, folder, ffmpeg, size, fps, preset, subtitles):
         ]
         previous = f"base{i}"
     titles = [(layer, False) for layer in scene["layers"] if layer["role"] == "text"]
+    if foreground:
+        args += ["-framerate",str(fps),"-start_number","1","-i","frame-%04d.png"]
+        filters.append(f"[{previous}][{len(media)+1}:v]overlay=shortest=1[blender]")
+        previous = "blender"
+        titles = []
     titles += [(cue, True) for cue in scene["captions"]]
     caption_px, caption_pos, _, caption_fit = reel_quality.caption_metrics(scene,(width,height),subtitles)
     for i, (layer, caption) in enumerate(titles):

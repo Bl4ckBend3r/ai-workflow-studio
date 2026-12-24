@@ -72,3 +72,5 @@ Próbka HyperFrames z obrazem, wideo, grafiką, napisami i dźwiękiem zachował
 Scene Editor 1.0 synchronizuje storyboard, klipy i historię sesji. Obsługuje podgląd, transformacje i klatki kluczowe warstw, lokalną regenerację oraz render jednej sceny. Próbka HyperFrames zachowała 30 klatek w 1,25 s. Sprawdzono ruch na klatkach, czas napisu i trafienie w cache. Regenerację sprawdzono na mocku ComfyUI.
 
 Quality Control Engine 1.0 dodaje raporty scen, nawigację oraz lokalne poprawki napisów i głośności. Jedna próbka FFmpeg/FFprobe potwierdziła alarmy czarnych i zamrożonych klatek, szczytów audio i napisów. Ruchomy fragment nie zgłosił zamrożenia. Położenie tekstu jest szacowane. Brak plików i błędy osi sprawdzono testami celowanymi.
+
+Blender Engine 1.0. Smart Reel i Edytor scen obsługują typografię, model produktu, wykresy i abstrakcję 3D. Render Cycles używa GPU lub CPU, a FFmpeg składa tła i napisy. Blender 4.5.3 LTS w studio-data wyrenderował wykres na OptiX. FFprobe potwierdził 12 klatek w 0,5 s, a ponowienie użyło cache. Pozostałe szablony sprawdzono w testach konfiguracji.

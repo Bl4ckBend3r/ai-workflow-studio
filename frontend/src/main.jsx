@@ -157,9 +157,9 @@ function Wizard({load,tools,active}){
  <option value="premium">Premium · SDXL i wybrane klipy Wan</option></select></label>
  <label>Renderer scen Smart Reel<select value={renderer} onChange={e=>setRenderer(e.target.value)}>
  <option value="auto">Automatycznie według sceny</option><option value="hyperframes-2">HyperFrames 2.0</option>
- <option value="remotion">Remotion</option><option value="ffmpeg">FFmpeg</option></select></label>
- {renderer==='remotion'&&!tools.some(t=>t.name==='remotion'&&t.installed)&&
-  <p className="subtle">Remotion jest niedostępny. Szczegóły w Integracjach.</p>}
+ <option value="remotion">Remotion</option><option value="blender">Blender 3D</option><option value="ffmpeg">FFmpeg</option></select></label>
+ {['remotion','blender'].includes(renderer)&&!tools.some(t=>t.name===renderer&&t.installed)&&
+  <p className="subtle">Wybrany renderer jest niedostępny. Szczegóły w Integracjach.</p>}
  <label>Agent planowania<select value={provider} onChange={e=>pick(e.target.value)}><option value="codex">Codex</option><option value="claude">Claude Code</option></select></label>
  <button type="button" disabled={!validSetup||planning||active} className="primary" onClick={planReel}>{planning?'Planowanie…':'Zaplanuj Smart Reel'}</button>
  <button type="button" className="secondary reel-start" disabled={!valid||planning||active} onClick={manualReel}>Użyj wpisanych scen</button>

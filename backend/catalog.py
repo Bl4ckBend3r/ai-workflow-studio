@@ -47,6 +47,7 @@ def catalog(sources):
         "ffprobe":("Metadane filmów",()),
         "hyperframes":("Sceny HTML · Node ≥22.19",("node","ffmpeg","ffprobe","chrome")),
         "chrome":("Przeglądarka do renderowania",()),
+        "blender":("Render 3D · Cycles GPU lub CPU",("ffmpeg","ffprobe")),
         "npm":("Kompilacja frontendu",("node",)),
     }
     return [Adapter(name,url,*descriptions.get(name,())).report() for name,url in sources.items()]

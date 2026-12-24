@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, storyboard, visual_engine
+from backend import acceleration, artifacts, blender_adapter, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend.processes import Cancelled, check_cancelled, run_command
 
@@ -326,13 +326,14 @@ def scene_key(scene, settings, versions, known):
     config = dict(layers=visual, duration=scene["duration"], camera=scene["camera"],
                   captions=scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
                   size=dimensions(settings), fps=settings.fps,
-                  tools={name: version for name,version in versions.items() if name != "remotion"})
+                  tools={name: version for name,version in versions.items() if name not in {"remotion","blender"}})
     if scene.get("renderMode") == "ffmpeg":
         config["renderer"] = "ffmpeg"
         config["tools"].pop("hyperframes", None)
         config["tools"].pop("browser", None)
-    elif scene.get("renderMode") == "remotion":
-        config.update(renderer="remotion", remotion=versions.get("remotion"))
+    elif scene.get("renderMode") in {"remotion","blender"}:
+        renderer = scene["renderMode"]
+        config.update(renderer=renderer, runtime=versions.get(renderer))
     if scene.get("qcCaptionFit"):
         config["qcCaptionFit"] = True
     if "visual" in scene:
@@ -400,6 +401,9 @@ def cached_scene(cachedir, scene, settings, tools, versions, env, known):
                 elif renderer == "remotion":
                     remotion_adapter.render(staged, working, tools["remotion"], dimensions(settings), settings.fps,
                                             preset, settings.captionStyle)
+                elif renderer == "blender":
+                    blender_adapter.render(staged,working,tools,dimensions(settings),settings.fps,
+                                           preset,settings.captionStyle)
                 else:
                     source = reel_visual.composition(staged, *dimensions(settings), preset, settings.captionStyle)
                     (working/"index.html").write_text(source, encoding="utf-8")
@@ -413,6 +417,8 @@ def cached_scene(cachedir, scene, settings, tools, versions, env, known):
                 raise
             except (ValueError, StopIteration, KeyError, RuntimeError, OSError) as exc:
                 raise SceneRenderError(f"{renderer}, scena {scene['scene']}: {exc}") from exc
+            if renderer=="blender":
+                (working/"device.txt").replace(target.with_suffix(".device"))
             output.replace(target)
     return target, False
 
@@ -425,6 +431,15 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
         renderer = visual.get("renderer", "classic")
         candidates, failures = [], []
         hyperframes_scene = scene
+        if renderer == "blender":
+            if tools.get("blender"):
+                candidates.append(("blender",dict(scene,renderMode="blender")))
+            else:
+                failures.append("Blender jest niedostępny")
+            renderer = "hyperframes-2"
+            visual = dict(visual,renderer=renderer)
+            visual.pop("blender")
+            hyperframes_scene = dict(scene,visual=visual)
         if renderer == "remotion":
             runtime = tools["remotion"]
             if runtime["missing"]:
@@ -454,6 +469,8 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
         if failures:
             scene["renderFallback"] = " · ".join(failures)
         scene["renderer"] = renderer
+        if renderer=="blender" and target.with_suffix(".device").is_file():
+            scene["device"] = target.with_suffix(".device").read_text(encoding="utf-8").strip()
         hits += int(cached)
         clip = folder/f"clip-{scene['scene']:02}.mp4"
         clip.unlink(missing_ok=True)
@@ -585,6 +602,11 @@ def render(settings, received, root, folder, *, selected=None):
     versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{}),
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
+    if any(scene.visual and scene.visual.renderer == "blender" for scene in scenes):
+        tools["blender"] = resolve_tool("blender")
+        if tools["blender"]:
+            versions["blender"] = dict(binary=Path(tools["blender"]).stat().st_mtime_ns,
+                templates=[fingerprint(path,{}) for path in (Path(blender_adapter.__file__),blender_adapter.SCRIPT)])
     if any(scene.visual and scene.visual.renderer == "remotion" for scene in scenes):
         runtime = tools["remotion"] = remotion_adapter.detect(resolve_tool("node"), chrome)
         if not runtime["missing"]:
@@ -629,6 +651,8 @@ def render(settings, received, root, folder, *, selected=None):
                     renderer=scene["renderer"])
         if "renderFallback" in scene:
             clip["renderFallback"] = scene["renderFallback"]
+        if "device" in scene:
+            clip["device"] = scene["device"]
         if scene.get("visual"):
             clip.update(visual=scene["visual"],transition=scene["transition"])
         clips.append(clip)
@@ -643,7 +667,7 @@ def render(settings, received, root, folder, *, selected=None):
     outputs = [(chart_path,"timeline",None),(quality_path,"json",None)]
     width, height = dimensions(settings)
     for scene, clip in zip(compiled, clips):
-        if scene.get("visual", {}).get("renderer") in {"hyperframes-2", "remotion", "ffmpeg"} or clip["renderer"] == "ffmpeg":
+        if scene.get("visual", {}).get("renderer") in {"hyperframes-2", "remotion", "blender","ffmpeg"} or clip["renderer"] == "ffmpeg":
             outputs.append((folder/f"clip-{scene['scene']:02}.mp4", "video",
                             {"scenePreview": True, "scene": scene["id"], "duration": scene["duration"],
                              "renderer": clip["renderer"], "width": width, "height": height}))

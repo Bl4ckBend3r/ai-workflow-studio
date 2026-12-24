@@ -8,7 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STARTUP_TOOLS = ("ffmpeg", "ffprobe", "chrome", "node", "npm", "hyperframes")
 OVERRIDES = dict(ffmpeg="STUDIO_FFMPEG_PATH", ffprobe="STUDIO_FFPROBE_PATH",
-                 chrome="HYPERFRAMES_BROWSER_PATH", node="STUDIO_NODE_PATH", npm="STUDIO_NPM_PATH")
+                 chrome="HYPERFRAMES_BROWSER_PATH", node="STUDIO_NODE_PATH", npm="STUDIO_NPM_PATH",
+                 blender="STUDIO_BLENDER_PATH")
 
 
 def windows_candidates(name):
@@ -31,6 +32,10 @@ def windows_candidates(name):
         if data := os.getenv("ProgramData"):
             yield Path(data)/"chocolatey"/"bin"/exe
         yield home/"scoop"/"shims"/exe
+    elif name == "blender":
+        for folder in (*program_files, local/"Programs", ROOT/"studio-data"):
+            yield from sorted(folder.glob("Blender Foundation/Blender */blender.exe"),reverse=True)
+            yield from sorted(folder.glob("blender-*-windows-x64/blender.exe"),reverse=True)
     elif name == "chrome":
         for folder in dict.fromkeys((*program_files,local,home/"AppData"/"Local")):
             yield folder/"Google"/"Chrome"/"Application"/"chrome.exe"
@@ -74,6 +79,10 @@ def resolve_tool(name: str) -> str | None:
         for candidate in windows_candidates(name):
             if candidate.is_file():
                 return str(candidate)
+    elif name == "blender" and sys.platform == "darwin":
+        candidate = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+        if candidate.is_file():
+            return str(candidate)
     elif name == "chrome" and sys.platform == "darwin":
         candidate = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         if candidate.is_file():

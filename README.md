@@ -136,6 +136,12 @@ Panel **Edytor sceny** na osi czasu zapisuje zmiany w Storyboardzie. Ustaw promp
 
 **Renderuj scenę** tworzy MP4 tylko dla wybranej sceny. Może użyć plików z ukończonego wykonania lub zaimportowanych mediów w nowym projekcie. **Regeneruj media sceny** wymaga wcześniejszego wykonania Generatora scen i potwierdzenia uruchomienia lokalnego ComfyUI. Pozostałe pliki są zachowane. Cofanie, ponawianie i przywracanie do 30 wersji sceny działa w bieżącej sesji edytora. Zapis projektu zachowuje bieżącą wersję.
 
+### Blender 3D (opcjonalnie)
+
+Wybierz **Blender 3D** w Smart Reel lub ustawieniach sceny. Automatyczny szablon korzysta z sugestii Visual Engine. Możesz też wybrać typografię, obracany model produktu z teksturą z pierwszego obrazu, wykres słupkowy lub animowane pierścienie. Dostępne są głębokość, liczba obrotów, kamera, próbki Cycles i klatki kluczowe tytułu. Podgląd edytora pokazuje szkic 2D. **Renderuj scenę** daje właściwy klip 3D.
+
+Studio wykrywa Blender w PATH, typowych katalogach instalacji i przenośnym katalogu Windows w studio-data. Ścieżkę można ustawić przez `STUDIO_BLENDER_PATH`. Stały skrypt przyjmuje dane JSON. Cycles wybiera dostępne GPU lub CPU. Urządzenie zapisuje się na osi wynikowej. FFmpeg składa animację z tłem i napisami. W razie braku Blendera lub błędu renderu działają dotychczasowe tryby awaryjne. Zweryfikowano Blender 4.5.3 z OptiX na wykresie.
+
 ### Kontrola jakości
 
 Po renderze Smart Reel lub Produkcji rolki **Kontrola jakości** pokazuje problemy według scen i pozwala przejść do odpowiedniego czasu na osi. Raport JSON jest dostępny w **Rezultatach**. Błędy brakujących źródeł i niespójnych czasów pojawiają się również przy przerwanym wykonaniu.
