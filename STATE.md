@@ -82,3 +82,5 @@ Token & Resource Manager 1.0 zapisuje wywołania i metryki w SQLite. Historia gr
 Smart Reel Fast „Dlaczego niebo jest niebieskie?”. Jedno wywołanie Claude, 7508 tokenów wejściowych i 701 wyjściowych z budżetu 12 000. Zweryfikowano JSON, trzy obrazy SDXL, HyperFrames, polskiego lektora, SRT, kontrolę jakości i pobranie identycznego MP4. FFprobe potwierdził 15 s, 360 klatek, 720 × 1280, H.264/AAC. Porównanie fal potwierdziło synchronizację głosu ze scenami i napisami.
 
 Próbka miała powtórzone tytuły i dwa ostrzeżenia o pozycji napisów. Poprawiono liczenie tokenów cache Claude, odczyt SRT z CRLF i domyślne napisy nowych rolek Smart Reel. Cztery testy celowane i build przeszły. Próbki nie renderowano ponownie.
+
+Weryfikacja Local LLM. Porty 127.0.0.1:1234 i :8080 odrzuciły połączenia. W sprawdzonych lokalizacjach brak LM Studio, llama.cpp i modeli GGUF. RTX 4060 Ti zgłosiła 7754 MiB wolnej pamięci przed testem. Cztery testy z mockami HTTP przeszły. Inferencja i ocena polskiego scenariusza oczekują na zatwierdzenie pobrania. Bez renderu i zewnętrznych wywołań LLM.
