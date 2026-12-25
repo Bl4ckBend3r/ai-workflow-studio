@@ -14,7 +14,7 @@ const renderers = {auto:'Automatycznie według sceny', 'hyperframes-2':'HyperFra
   classic:'HyperFrames klasyczny',remotion:'Remotion',blender:'Blender 3D',ffmpeg:'FFmpeg · uproszczona scena'}
 const blenderOptions = [
   ['template','Szablon 3D',{auto:'Według sceny',typography:'Typografia',product:'Prezentacja produktu',
-    chart:'Wykres',abstract:'Abstrakcja'}],
+    chart:'Wykres',abstract:'Abstrakcja',leaf:'Liść',book:'Książka',planet:'Planeta',water:'Kropla',sun:'Słońce'}],
   ['device','Urządzenie',{auto:'Automatycznie',gpu:'GPU z rezerwą CPU',cpu:'CPU'}],
   ['camera','Kamera 3D',{orbit:'Orbita',push:'Zbliżenie',static:'Stała'}],
 ]

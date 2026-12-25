@@ -2,6 +2,20 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {productionScenes, attachAudio, reelWorkflow} from './smartReel.mjs'
 
+test('per-scene licensed video and global mode are independent of quality',()=>{
+  const data = {duration:10,fps:24,productionMode:'2d',shots:{
+    1:{mode:'documentary',file:{type:'video',name:'river.mp4',asset:'file'},license:'CC BY · author'}
+  }}
+  const plan = {scenes:[{text:'A'},{text:'B'}]}
+  const scenes = productionScenes(plan,data,'auto','fast')
+  assert.deepEqual(scenes.map(x=>x.productionMode),['2d','documentary'])
+  assert.equal(scenes[1].stockLicense,'CC BY · author')
+  const workflow = reelWorkflow({name:'River',scenes,data,style:'Natural',production:'fast',automatic:true,audio:{}},
+    (source,target,sourceHandle,targetHandle)=>({source,target,sourceHandle,targetHandle}))
+  assert.ok(workflow.edges.some(e=>e.source==='shot-1'&&e.target==='reel2'&&e.sourceHandle==='video'))
+  assert.ok(workflow.edges.some(e=>e.source==='reel2'&&e.target==='reel3'&&e.sourceHandle==='video'))
+})
+
 test('one-click production builds a named workflow without an approval gate',()=>{
   const args = {name:'Jesień',data:{fps:24,voice:'pl-PL',format:'9:16',resolution:720},
     scenes:[{text:'Liść',duration:5}],style:'Natural light',production:'fast',audio:{},automatic:true}

@@ -1,4 +1,10 @@
 // Scene data stays editable in the normal storyboard and timeline editors.
+export const productionModes = {
+  hybrid:'Produkcja hybrydowa', '2d':'Animacja 2D', '3d':'Animacja 3D',
+  documentary:'Dokument · nagrania', generative:'Wideo generatywne AI',
+  whiteboard:'Biała tablica', motion:'Motion Design', comic:'Animowany komiks'
+}
+
 export function productionScenes(plan, data, renderer, production) {
   const shots = ['cinematic-storytelling', 'parallax', 'modern-motion-graphics',
     'educational-explainer', 'parallax', 'cinematic-storytelling']
@@ -28,7 +34,11 @@ export function productionScenes(plan, data, renderer, production) {
       visual.template = 'educational-explainer'
       if (Number.isInteger(value)) visual.counter = {label,value,suffix:'%'}
     }
-    return {...scene, id:`scene-${i+1}`, duration:Math.floor((end-start)*1000/data.fps)/1000, visual}
+    const choice = data.shots?.[i]
+    const productionMode = choice?.mode || data.productionMode || 'hybrid'
+    if (productionMode==='hybrid' && i===2) visual.transition='match'
+    return {...scene, id:`scene-${i+1}`, duration:Math.floor((end-start)*1000/data.fps)/1000, visual,
+      productionMode, ...(choice?.file?{mediaSource:'shot-'+i,stockLicense:choice.license||''}:{})}
   })
   if (production !== 'fast' && !scenes.some(scene=>scene.motionPrompt)) {
     const shot = scenes.find((scene,i)=>i>0 && !scene.visual.bars && !scene.visual.counter)
@@ -47,16 +57,25 @@ export function reelWorkflow({name, scenes, data, style, production, automatic, 
         negative:automatic?'text, watermark, logo, low quality, blurry, collage, split screen':''}},
     {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
       voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns',
-      fitSpeech:automatic,showTitles:!automatic,editorial:automatic,speech:data.speech,placements:[]}},
+      fitSpeech:automatic,showTitles:!automatic,editorial:automatic,naturalSpeech:automatic,speech:data.speech,placements:[]}},
     {kind:'output',label:'Plik MP4'}
   ]
   const nodes=blocks.map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))
   const edges=automatic ? [edge('reel0','reel2','json','json')] :
     [edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json')]
   edges.push(edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'))
-  if (production!=='fast') edges.push(edge('reel2','reel3','video','video'))
+  if (production!=='fast'||scenes.some(s=>s.mediaSource||s.productionMode==='generative'))
+    edges.push(edge('reel2','reel3','video','video'))
   edges.push(edge('reel3','reel4','video','any'))
   attachAudio(nodes,edges,audio,edge)
+  scenes.forEach((scene,i)=>{
+    const file = data.shots?.[i]?.file
+    if(!file||!scene.mediaSource)return
+    const id=scene.mediaSource
+    nodes.push({id,position:{x:270,y:310+i*190},data:{kind:'media',label:file.name,
+      asset:file.asset,assetName:file.name,assetType:file.type}})
+    edges.push(edge(id,'reel2',file.type,file.type))
+  })
   return {name, nodes:automatic?nodes.filter(n=>n.id!=='reel1'):nodes, edges, budget, resourceId}
 }
 

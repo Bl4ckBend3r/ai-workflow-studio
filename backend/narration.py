@@ -1,5 +1,7 @@
 """Use installed Windows speech voices. Scene text is only read as data."""
 import os
+import http.client
+import io
 import re
 import json
 import wave
@@ -14,7 +16,11 @@ from backend.tool_resolver import data_roots, resolve_tool
 
 class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: Literal["auto","windows","piper"] = "auto"
+    provider: Literal["auto","windows","piper","local"] = "auto"
+    style: Literal["natural","calm","expressive"] = "natural"
+    port: int = Field(default=8880,ge=1,le=65535,strict=True)
+    model: str = Field(default="tts-1",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
+    speaker: str = Field(default="pl",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
     speed: float = Field(default=1,ge=.8,le=1.25,allow_inf_nan=False)
     pause: float = Field(default=.25,ge=0,le=.8,allow_inf_nan=False)
     pronunciation: dict[str,str] = Field(default_factory=dict,max_length=20)
@@ -45,6 +51,8 @@ def piper_runtime():
 
 
 def provider(voice, culture):
+    if voice.provider=="local":
+        return "local"
     if voice.provider!="windows" and culture=="pl-PL" and piper_runtime():
         return "piper"
     if voice.provider=="piper":
@@ -74,9 +82,42 @@ try {
 """
 
 
+def local_speech(voice, text):
+    """Optional OpenAI-compatible speech server on loopback. No redirects or cloud fallback."""
+    data = dict(model=voice.model,voice=voice.speaker,input=text,speed=voice.speed,response_format="wav")
+    if voice.style!="natural":
+        data["instructions"] = {"calm":"Spokojnie, z wyraźną artykulacją.",
+                                "expressive":"Dynamicznie, z naturalnym akcentem."}[voice.style]
+    conn = http.client.HTTPConnection("127.0.0.1",voice.port,timeout=60)
+    try:
+        conn.request("POST","/v1/audio/speech",json.dumps(data,ensure_ascii=False).encode(),
+                     {"Content-Type":"application/json"})
+        response = conn.getresponse()
+        if response.status!=200:
+            raise ValueError(f"Lokalny TTS zwrócił HTTP {response.status}.")
+        raw = response.read(32*1024**2+1)
+        if len(raw)>32*1024**2:
+            raise ValueError("Nagranie lokalnego TTS jest zbyt duże.")
+        with wave.open(io.BytesIO(raw)) as wav:
+            if not wav.getnframes() or wav.getnchannels()>2 or wav.getframerate()>96000:
+                raise ValueError("Niepoprawne parametry WAV.")
+        return raw
+    except (http.client.HTTPException, OSError, wave.Error, EOFError) as exc:
+        raise ValueError("Sprawdź lokalny serwer TTS i format WAV.") from exc
+    finally:
+        conn.close()
+
+
 def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None = None) -> list[Path]:
     if voice:
         lines = [voice.spoken(line) for line in lines]
+        if provider(voice,culture)=="local":
+            audio = folder/"narration"
+            audio.mkdir(parents=True,exist_ok=True)
+            outputs = [audio/f"scene-{index:02}.wav" for index in range(len(lines))]
+            for path,line in zip(outputs,lines):
+                path.write_bytes(local_speech(voice,line))
+            return outputs
         if provider(voice,culture)=="piper":
             binary,model = piper_runtime()
             audio = folder/"narration"
@@ -84,6 +125,9 @@ def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None
             # The Windows runtime accepts only single-codepoint eSpeak symbols.
             config = json.loads(model.with_suffix(".onnx.json").read_text(encoding="utf-8"))
             config["phoneme_id_map"] = {k:v for k,v in config["phoneme_id_map"].items() if len(k)==1}
+            if voice.style!="natural":
+                noise,variation = {"calm":(.45,.5),"expressive":(.8,.95)}[voice.style]
+                config["inference"].update(noise_scale=noise,noise_w=variation)
             local = audio/"piper.json"
             local.write_text(json.dumps(config,ensure_ascii=False),encoding="utf-8")
             outputs = [audio/f"scene-{index:02}.wav" for index in range(len(lines))]

@@ -1,6 +1,7 @@
 import React, {useState} from 'react'
 import SceneVisualFields from './SceneVisualFields'
 import QualityReport from './QualityReport'
+import {productionModes} from './smartReel.mjs'
 
 export default function SceneEditor({scene,sources,change,add,history,undo,redo,restore,actions,disabled,quality}) {
   const [version,setVersion] = useState('')
@@ -48,6 +49,9 @@ export default function SceneEditor({scene,sources,change,add,history,undo,redo,
         }}/></label>
       <label>Prompt wizualny<textarea rows="2" maxLength="3000" value={scene.visualPrompt || ''}
         onChange={event=>edit('visualPrompt',event.target.value)}/></label>
+      <label>Tryb produkcji<select value={scene.productionMode||''} onChange={e=>edit('productionMode',e.target.value||null)}>
+        <option value="">Dotychczasowy</option>{Object.entries(productionModes).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+      </select></label>
       <label>Media sceny<select value={scene.mediaSource || ''} onChange={event=>edit('mediaSource',event.target.value||null)}>
         <option value="">Zachowaj wygenerowane media</option>
         {scene.mediaSource&&!media.some(item=>item.id===scene.mediaSource)&&

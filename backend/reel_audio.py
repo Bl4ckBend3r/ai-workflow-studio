@@ -167,7 +167,13 @@ def write_ass(scenes, target, size):
             emphasis = max(range(len(words)), key=lambda i:(
                 bool(re.match(r"chlorofil|karotenoid|antocyjan|purpur|pomarańcz|żółt|czerwień",words[i],re.I)),
                 len(words[i])))
-            words[emphasis] = r"{\c&H0067D9FF&}"+words[emphasis]+r"{\c&H00FFFFFF&}"
+            keyword = words[emphasis].casefold().strip(".,!?")
+            spoken = next((w for w in cue.get("words",[]) if w["text"].casefold().strip(".,!?")==keyword),None)
+            highlight = r"{\c&H0067D9FF&}"
+            if spoken:
+                at = max(0,round((spoken["start"]-cue["start"])*1000))
+                highlight = "{\\t("+str(at)+","+str(at+100)+r",\c&H0067D9FF&)}"
+            words[emphasis] = highlight+words[emphasis]+r"{\c&H00FFFFFF&}"
             content = r"{\fad(85,65)\fscx94\fscy94\t(0,125,\fscx100\fscy100)}"+" ".join(words)
             lines.append(f'Dialogue: 0,{clock(offset+cue["start"])},{clock(offset+cue["end"])},Main,,0,0,0,,{content}')
             count += 1

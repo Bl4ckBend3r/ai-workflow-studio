@@ -193,6 +193,37 @@ def build(data):
         for frame,phase in ((1,0),(frames,1)):
             animate(obj,frame,(0,0,-height*.06),(.2,0,phase*opts["spin"]*math.tau),
                     (width*.2,depth+.35,height*.2))
+    elif kind in {"planet","book","sun","water"}:
+        radius = min(width,height)*.28
+        if kind=="book":
+            bpy.ops.mesh.primitive_cube_add()
+            obj = bpy.context.object
+            obj.scale = (radius,.17,radius*1.35)
+            obj.data.materials.append(material("#bc4131",0))
+            for frame,phase in ((1,0),(frames,1)):
+                animate(obj,frame,(0,0,height*.09),(.15,0,phase*math.pi),(radius,.17,radius*1.35))
+        else:
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=radius,segments=48,ring_count=32)
+            obj = bpy.context.object
+            colors = {"planet":"#2674b6","sun":"#f6ae33","water":"#58c7da"}
+            obj.data.materials.append(material(colors[kind],0))
+            obj.location.z = height*.08
+            if kind=="water":
+                for vertex in obj.data.vertices:
+                    vertex.co.z *= 1.45
+                    vertex.co.x *= 1-vertex.co.z/(radius*2.7)
+                    vertex.co.y *= 1-vertex.co.z/(radius*2.7)
+            if kind=="planet":
+                land = material("#9acd68",0)
+                obj.data.materials.append(land)
+                for face in obj.data.polygons:
+                    x,y,z = face.center
+                    face.material_index = int(math.sin(x*3+y*2)+math.cos(y*4-z*3)>.65)
+                for frame,phase in ((1,0),(frames,1)):
+                    animate(obj,frame,(0,0,height*.08),(.2,0,phase*math.tau),(1,1,1))
+            for face in obj.data.polygons:
+                face.use_smooth = True
+        scene.cycles.use_denoising = True
     elif kind=="leaf":
         leaf_diagram(width,height,frames)
     elif kind=="chart":

@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, blender_adapter, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, storyboard, visual_engine
+from backend import acceleration, artifacts, blender_adapter, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, scene_art, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend import resource_manager as resources
 from backend.processes import Cancelled, check_cancelled, run_command
@@ -79,6 +79,7 @@ class Settings(BaseModel):
     fitSpeech: bool = False
     showTitles: bool = True
     editorial: bool = False
+    naturalSpeech: bool = False
     speech: narration.Voice = Field(default_factory=narration.Voice)
     captionStyle: SubtitleStyle = Field(default_factory=SubtitleStyle)
     placements: list[Placement] = Field(default_factory=list, max_length=120)
@@ -235,7 +236,17 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             lines = [scenes[i-1].narration or scenes[i-1].text for i in missing]
             speeches = narration.synthesize(folder,lines,settings.voice,settings.speech if settings.editorial else None)
             lengths = [length_of(probe(path,ffprobe),"audio") for path in speeches]
-            if settings.editorial and settings.fitSpeech and len(missing)==len(scenes) and not settings.placements:
+            if settings.naturalSpeech:
+                for i,length in zip(missing,lengths):
+                    scene = scenes[i-1]
+                    pause = settings.speech.pause if i<len(scenes) else 0
+                    scene.duration = max(.5,math.ceil((length+pause)*settings.fps)/settings.fps)
+                    for layer in assigned[i]:
+                        if layer["role"] in {"music","effect"} and layer["end"] is not None:
+                            layer["end"] = min(layer["end"],scene.duration)
+                            layer["fadeIn"] = min(layer["fadeIn"],layer["end"]/3)
+                            layer["fadeOut"] = min(layer["fadeOut"],layer["end"]/3)
+            elif settings.editorial and settings.fitSpeech and len(missing)==len(scenes) and not settings.placements:
                 # Allocate the fixed frame budget to speech, including pauses between sentences.
                 weights = [length + settings.speech.pause for length in lengths]
                 total = round(sum(s.duration for s in scenes)*settings.fps)
@@ -245,7 +256,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                     scene.duration = (end-previous)/settings.fps
                     previous = end
             for i, path, length in zip(missing, speeches,lengths):
-                if settings.fitSpeech:
+                if settings.fitSpeech and not settings.naturalSpeech:
                     path = narration.fit(path, length, scenes[i-1].duration, resolve_tool("ffmpeg"),
                                          settings.speech.pause if settings.editorial else None)
                     length = length_of(probe(path, ffprobe), "audio")
@@ -325,14 +336,40 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                         layers=sorted(final_layers,key=lambda layer: bool(layer.get("graphic"))))
         if (settings.smartCaptions and captions) or (scene.qualityFixes and scene.qualityFixes.captionFit):
             compiled["qcCaptionFit"] = True
-        if scene.visual is not None or settings.editorial:
+        if scene.visual is not None or settings.editorial or scene.productionMode:
             options = scene.visual or visual_engine.Options()
-            if settings.editorial:
-                options = visual_engine.direct(options,scene.narration,scene.visualPrompt,i)
+            mode = visual_engine.production_mode(dict(scene.model_dump(exclude_none=True),index=i),
+                next((layer["role"] for layer in final_layers if layer["role"] in {"image","video"}),None)
+                if scene.mediaSource else None)
+            if settings.editorial or mode:
+                options = visual_engine.direct(options,scene.narration,scene.visualPrompt,i,mode)
+            if mode and mode!="hybrid":
+                if mode=="documentary" and not any(x["role"]=="video" for x in final_layers):
+                    raise ValueError(f"Scena {i}: brak nagrania dokumentalnego.")
+                if mode=="generative" and not any(x["role"]=="video" for x in final_layers):
+                    raise ValueError(f"Scena {i}: brak wygenerowanego klipu.")
+                if mode=="comic" and not any(x["role"]=="image" for x in final_layers):
+                    raise ValueError(f"Scena {i}: komiks wymaga obrazu.")
+                if mode=="3d" and options.blender.template=="product" and not any(x["role"]=="image" for x in final_layers):
+                    raise ValueError(f"Scena {i}: wybierz obraz produktu.")
+                compiled["productionMode"] = mode
+                compiled["subject"] = visual_engine.subject(scene.narration+" "+scene.visualPrompt)
+                compiled["story"] = scene.narration or scene.text
+                if scene.stockLicense:
+                    compiled["stockLicense"] = scene.stockLicense
             visual = visual_engine.resolve(options,scene.text,scene.visualPrompt)
             transition = visual.pop("transition")
             compiled.update(visual=visual,camera=visual["camera"],
-                            transition=transition if scene.visual.transition or settings.transition=="preset" else settings.transition)
+                            transition=transition if options.transition or settings.transition=="preset" else settings.transition)
+        if compiled.get("transition")=="match" and output:
+            previous = output[-1]
+            for shot in (previous,compiled):
+                visual = shot.get("visual",{})
+                if "motion" in visual and shot.get("productionMode") not in {"2d","whiteboard","motion"}:
+                    # End and begin on the same centre and framing at the edit.
+                    keys = [{"at":0,"scale":1.04},{"at":1,"scale":1.12}] if shot is previous else [
+                        {"at":0,"scale":1.12},{"at":1,"scale":1.04}]
+                    visual["motion"]["media"] = visual_engine.Motion(keyframes=keys).model_dump()
         output.append(compiled)
     if sum(s["duration"] for s in output) > storyboard.MAX_SECONDS:
         raise ValueError("Gotowa rolka przekracza 600 s")
@@ -367,6 +404,9 @@ def scene_key(scene, settings, versions, known):
         config.update(renderer=renderer, runtime=versions.get(renderer))
     if scene.get("qcCaptionFit"):
         config["qcCaptionFit"] = True
+    if scene.get("productionMode"):
+        config.update(productionMode=scene["productionMode"],subject=scene["subject"],story=scene["story"])
+        config["art"] = versions.get("art")
     if "visual" in scene:
         controls = scene["visual"]
         config["visual"] = dict(controls,colors=visual_engine.CATALOG["palettes"][controls["palette"]]["colors"],
@@ -536,6 +576,7 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
     if transition == "preset":
         transition = reel_visual.PRESETS[settings.preset].transition
     transitions = [scene.get("transition",transition) for scene in scenes[1:]]
+    transitions = ["cut" if mode=="match" else mode for mode in transitions]
     base = [ffmpeg,"-v","error","-y"]
     if all(mode=="cut" for mode in transitions):
         (folder/"clips.txt").write_text("".join(f"file '{p.name}'\n" for p in clips), encoding="ascii")
@@ -646,12 +687,14 @@ def render(settings, received, root, folder, *, selected=None):
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
     compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
+    if any(scene.get("productionMode") for scene in compiled):
+        versions["art"] = fingerprint(Path(scene_art.__file__),{})
     if any(scene.get("visual",{}).get("renderer")=="blender" for scene in compiled):
         tools["blender"] = resolve_tool("blender")
         if tools["blender"]:
             versions["blender"] = dict(binary=Path(tools["blender"]).stat().st_mtime_ns,
                 templates=[fingerprint(path,{}) for path in (Path(blender_adapter.__file__),blender_adapter.SCRIPT)])
-    if any(scene.visual and scene.visual.renderer == "remotion" for scene in scenes):
+    if any(scene.get("visual",{}).get("renderer")=="remotion" for scene in compiled):
         runtime = tools["remotion"] = remotion_adapter.detect(resolve_tool("node"), chrome)
         if not runtime["missing"]:
             versions["remotion"] = dict(packages=runtime["versions"], templates=[
@@ -701,6 +744,9 @@ def render(settings, received, root, folder, *, selected=None):
             clip["renderFallback"] = scene["renderFallback"]
         if "device" in scene:
             clip["device"] = scene["device"]
+        for field in ("productionMode","stockLicense"):
+            if field in scene:
+                clip[field] = scene[field]
         if scene.get("visual"):
             clip.update(visual=scene["visual"],transition=scene["transition"])
         clips.append(clip)

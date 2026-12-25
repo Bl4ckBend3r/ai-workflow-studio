@@ -26,6 +26,9 @@ def render(scene, folder, ffmpeg, size, fps, preset, subtitles, *, foreground=Fa
         fit = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,format=rgba,"
                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0" if layer.get("graphic") else
                f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}")
+        if not image and scene.get("productionMode") in {"documentary","generative"}:
+            fit += f",tpad=stop_mode=clone:stop_duration={duration}"
+            end = duration
         filters += [
             f"[{i}:v]{fit},setsar=1,setpts=PTS-STARTPTS+{start}/TB[media{i}]",
             f"[{previous}][media{i}]overlay=eof_action=pass:repeatlast=0:"

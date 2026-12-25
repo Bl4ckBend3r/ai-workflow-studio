@@ -29,6 +29,6 @@
     "easing":{"linear":"Liniowe","ease-in":"Przyspieszenie","ease-out":"Zwolnienie","ease-in-out":"Przyspieszenie i zwolnienie","back-out":"Sprężyste"},
     "camera":{"static":"Statyczna","pan":"Panorama","zoom":"Zbliżenie","ken-burns":"Ken Burns"},
     "overlay":{"none":"Brak","ribbon":"Wstęga","bars":"Słupki","letterbox":"Ramka kinowa","depth":"Warstwy głębi","orbit":"Orbity","rule":"Linia redakcyjna","spotlight":"Reflektor","highlight":"Podkreślenie"},
-    "transition":{"cut":"Cięcie","fade":"Wygaszenie","slide":"Przesunięcie","zoom":"Zbliżenie","crossfade":"Przenikanie"}
+    "transition":{"cut":"Cięcie","match":"Cięcie dopasowane","fade":"Wygaszenie","slide":"Przesunięcie","zoom":"Zbliżenie","crossfade":"Przenikanie"}
   }
 }

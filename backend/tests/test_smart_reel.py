@@ -10,6 +10,71 @@ from test_workflow import client
 
 
 class SmartReelTests(unittest.TestCase):
+    def test_local_neural_speech_is_loopback_only(self):
+        import io
+        import wave
+        from backend import narration
+        stream = io.BytesIO()
+        with wave.open(stream,"wb") as wav:
+            wav.setparams((1,2,22050,0,"NONE",""))
+            wav.writeframes(b"\0\0"*100)
+        voice = narration.Voice(provider="local",style="expressive",speaker="pl",port=8086)
+        with patch.object(narration.http.client,"HTTPConnection") as conn:
+            result = conn.return_value.getresponse.return_value
+            result.status = 200
+            result.read.return_value = stream.getvalue()
+            self.assertEqual(narration.local_speech(voice,"Kropla"),stream.getvalue())
+            conn.assert_called_once_with("127.0.0.1",8086,timeout=60)
+            self.assertEqual(conn.return_value.request.call_args.args[1],"/v1/audio/speech")
+            result.status = 302
+            with self.assertRaises(ValueError):
+                narration.local_speech(voice,"Kropla")
+
+    def test_production_modes_without_ai_images(self):
+        modes = ["2d","whiteboard","motion","3d"]
+        rows = [dict(text="Liść",narration="Liść",duration=2,productionMode=mode) for mode in modes]
+        board,clock = storyboard.build(rows,"")
+        with tempfile.TemporaryDirectory() as temporary, patch.object(comfyui,"generate") as generate:
+            root = Path(temporary)
+            populated, clock, files = scene_generator.populate(root,"run","scenes",board,[],comfyui.Settings(),
+                                                                "",Mock(),production="fast")
+            generate.assert_not_called()
+            self.assertEqual(files,[])
+            settings = reel.Settings(showTitles=False,editorial=True)
+            scenes = reel.compile_scenes(settings,reel.timeline(populated,clock),[],root,None,root,populated["scenes"])
+            self.assertEqual([x["visual"]["renderer"] for x in scenes],
+                             ["hyperframes-2","hyperframes-2","remotion","blender"])
+            self.assertEqual([x["productionMode"] for x in scenes],modes)
+            self.assertEqual(scenes[-1]["visual"]["blender"]["template"],"leaf")
+
+    def test_footage_requires_import_and_ai_video_uses_text_adapter(self):
+        board,_ = storyboard.build([dict(text="Rzeka",duration=2,productionMode="documentary")],"")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            folder = root/"runs"/"run"/"scenes"
+            folder.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError,"nagranie"):
+                scene_generator.populate(root,"run","scenes",board,[],comfyui.Settings(),"",Mock())
+            board["scenes"][0].update(productionMode="generative",visualPrompt="Flowing river")
+            (folder/"scene-01.mp4").write_bytes(b"fixture")
+            with patch.object(image_video,"generate",return_value=dict(cacheHit=True)) as generate:
+                _,_,files = scene_generator.populate(root,"run","scenes",board,[],comfyui.Settings(),"",Mock(),
+                                                     production="premium")
+                self.assertIsNone(generate.call_args.args[4])
+                self.assertEqual(generate.call_args.args[0].model,"wan22-5b")
+                self.assertEqual(files[0]["type"],"video")
+
+    def test_natural_speech_uses_recorded_lengths(self):
+        scenes = storyboard.scenes_of([dict(text="A",duration=5),dict(text="B",duration=5)])
+        settings = reel.Settings(fps=24,editorial=True,voice="pl-PL",naturalSpeech=True,fitSpeech=True)
+        with patch.object(reel.narration,"synthesize",return_value=[Path("a.wav"),Path("b.wav")]), \
+             patch.object(reel.narration,"fit") as fit, patch.object(reel,"probe",side_effect=[
+                {"streams":[{"codec_type":"audio","duration":length}]} for length in (1.5,2.5)]):
+            output = reel.compile_scenes(settings,scenes,[],Path("."),None,Path("."))
+            fit.assert_not_called()
+            self.assertEqual([s["duration"] for s in output],[1.75,2.5])
+            self.assertEqual(output[0]["captions"][0]["end"],1.5)
+
     def test_auto_plan_guided_json_and_normalization(self):
         body = dict(provider="local",brief="Jesień",duration=30,scenes=4,automatic=True,
                     local=dict(endpoint="http://127.0.0.1:8080/v1",model="bielik",managed=True,contextLength=4096))

@@ -104,6 +104,8 @@ def visual_overlay(visual, overlay, engine2=False):
 
 
 def composition(scene, width, height, preset, subtitles, *, preview=False, react=False):
+    from backend import scene_art
+    art_css, art_markup, art_script = scene_art.compose(scene)
     bg, accent, ink = preset.colors
     font = preset.font
     visual = scene.get("visual")
@@ -189,12 +191,12 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
         if preview and safe:
             content += '<div class="hf2-guide" aria-hidden="true"></div>'
     css = (CSS + (VISUAL_CSS if visual else "") + (hyperframes_engine.CSS if engine2 else "")
-           + ".media.layer.timeline-graphic{object-fit:contain;clip-path:none;mask-image:none}")
+           + ".media.layer.timeline-graphic{object-fit:contain;clip-path:none;mask-image:none}" + art_css)
     markup = f"""
     <main class="{layout}"{treatment} data-composition-id="root" data-start="0" data-duration="{duration}"
       data-width="{width}" data-height="{height}" style="width:{width}px;height:{height}px;
       --bg:{bg};--accent:{accent};--ink:{ink};--font:{font};--title:{round(min(width,height)*0.084)}px">
-    <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{content}
+    <div class="wash"></div>{''.join(media_parts)}<div class="overlay"></div><div class="frame"></div>{overlay}{art_markup}{content}
     </main>"""
     script = f"""
     const nodes = [...document.querySelectorAll('.layer')], words = [...document.querySelectorAll('[data-word-start]')];
@@ -210,9 +212,11 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
     }}
     {hyperframes_engine.timeline(visual) if engine2 else ''}
     {hyperframes_engine.placement_timeline(placements) if placements else ''}
+    {art_script}
     let time=0;
     function seek(t){{
       time=t;
+      {'art(clamp(t/duration));' if art_script else ''}
       if(effect && !{json.dumps(engine2)}){{
         effect.style.setProperty('--progress',ease(clamp(t/duration)));
         effect.style.setProperty('--intro',clamp(ease(clamp(t/(duration*.45)))));

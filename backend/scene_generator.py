@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend import artifacts, comfyui, image_video, model_manager, reel, storyboard
+from backend import artifacts, comfyui, image_video, model_manager, reel, storyboard, visual_engine
 from backend.processes import Cancelled, check_cancelled, run_command
 from backend.tool_resolver import resolve_tool
 
@@ -111,6 +111,15 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
         try:
             variation = previous.get(sid, entry).get("variation", 0)
             source = entry.get("mediaSource")
+            mode = visual_engine.production_mode(entry)
+            if not source and mode in {"2d","whiteboard","motion","3d"}:
+                if mode=="3d" and not (entry.get("visual",{}).get("bars") or
+                         visual_engine.subject(entry.get("narration","")+" "+entry.get("visualPrompt",""))):
+                    raise ValueError("Wybierz obiekt 3D (liść, planeta, książka, kropla, słońce), wykres lub obraz produktu.")
+                notify(entry,"procedural")
+                continue
+            if mode=="documentary" and not source:
+                raise ValueError("Przypisz lokalne nagranie do sceny dokumentalnej.")
             if source or (selected is not None and sid not in selected):
                 if selected is None:
                     matches = [item for (name, _), item in available.items() if name == source]
@@ -121,7 +130,25 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
                     ref = previous[sid]["visualAsset"]
                     item = available[(ref["node"], ref["id"])]
                 reel.local_asset(root, item)
+                if mode=="documentary" and item["type"]!="video":
+                    raise ValueError("Scena dokumentalna wymaga filmu.")
+                if mode=="comic" and item["type"]!="image":
+                    raise ValueError("Komiks wymaga obrazu.")
+                if mode=="generative" and item["type"]!="video":
+                    raise ValueError("Wybierz klip wideo lub usuń przypisanie, aby wygenerować film.")
                 phase = "preserved"
+            elif mode=="generative":
+                if client is None:
+                    client = comfyui.Client()
+                model = MOTION_MODELS.get(production,"ltxv-2b")
+                params = image_video.TextSettings(model=model,seed=seed_for(settings.seed,sid,variation),
+                    prompt="\n".join(filter(None,(entry.get("visualPrompt"),entry.get("motionPrompt"),style))),
+                    duration=min(5.,max(1.,entry["duration"])),width=320,height=512,steps=10 if production=="fast" else 20)
+                filename = f"scene-{index:02}.mp4"
+                info = image_video.generate(params,client,root,folder,None,
+                    lambda phase, position: notify(entry,phase,queue=position),release_retained=True,filename=filename)
+                item = artifacts.describe(root,folder/filename,run_id,node,dict(info,sceneId=sid,model=model))
+                phase = "cached" if info["cacheHit"] else "generated"
             else:
                 prompt = entry.get("visualPrompt", "")
                 if not prompt or not settings.model:
@@ -180,7 +207,8 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
     model = MOTION_MODELS.get(production)
     if model:
         # Generate all stills first. One or two marked scenes get motion on the same local model.
-        motion = [entry for entry in populated["scenes"] if entry.get("motionPrompt") and not entry.get("mediaSource")]
+        motion = [entry for entry in populated["scenes"] if entry.get("motionPrompt") and not entry.get("mediaSource")
+                  and entry["id"] in stills and stills[entry["id"]]["type"]=="image"]
         limit = min(2, max(1,len(populated["scenes"])//2))
         for entry in motion[:limit]:
             sid = entry["id"]

@@ -1,5 +1,5 @@
 import IntegrationCard from './IntegrationCard.jsx';
-import {productionScenes,reelWorkflow} from './smartReel.mjs';
+import {productionScenes,reelWorkflow,productionModes} from './smartReel.mjs';
 import VoiceFields from './VoiceFields.jsx';
 import {integrationStatus} from './integrationStatus.mjs';
 import React,{useEffect,useMemo,useRef,useState,useCallback} from 'react';
@@ -63,6 +63,9 @@ function Board({board,disabled,change,sources}){
  return <div className="board"><p className="subtle">{board.length?`${board.length} scen · ${boardTime(board)} s łącznie`:'Bez własnych scen blok podzieli tekst wejściowy: jedna linia to jedna scena. Czas podasz po znaku |, np. „Wstęp | 3”. Bez niego czas wynika z długości tekstu.'}</p>
  {board.map((x,i)=><fieldset key={i} disabled={disabled}><label>Scena {i+1}<textarea rows={2} maxLength={500} value={x.text} onChange={e=>set(i,'text',e.target.value)}/></label>
  <details><summary>Obraz lub klip sceny</summary>
+ <label>Tryb produkcji<select value={x.productionMode||''} onChange={e=>set(i,'productionMode',e.target.value||null)}>
+  <option value="">Dotychczasowy</option>{Object.entries(productionModes).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+ </select></label>
  <label>ID sceny<input maxLength={80} placeholder={`scene-${String(i+1).padStart(2,'0')}`}
   value={x.id||''} onChange={e=>set(i,'id',e.target.value||null)}/></label>
  <label>Przypisane media<select value={x.mediaSource||''} onChange={e=>set(i,'mediaSource',e.target.value||null)}>
@@ -104,7 +107,7 @@ function FilmFields({data,change,disabled}){
 function Wizard({load,tools,active}){
  const [budget,setBudget]=useState({maxRequests:1,maxTokens:4096})
  const resourceId=useRef(crypto.randomUUID())
- const [data,set]=useState({...preset,format:'9:16',duration:30,scenes:6,voice:'pl-PL',
+ const [data,set]=useState({...preset,format:'9:16',duration:30,scenes:6,voice:'pl-PL',productionMode:'hybrid',shots:{},
    speech:{provider:'auto',speed:1,pause:.25,pronunciation:{}}}),[topic,title]=useState('')
  const [production,setProduction]=useState('fast'),[provider,pick]=useState('local')
  const [audio,setAudio]=useState({})
@@ -113,6 +116,18 @@ function Wizard({load,tools,active}){
  const [renderer,setRenderer]=useState('auto')
  const [local,setLocal]=useState({endpoint:'http://127.0.0.1:8080/v1',model:'bielik',contextLength:4096,maxTokens:1500,releaseComfy:true,managed:true})
  const [models,setModels]=useState(['bielik'])
+ const shot=(index,changes)=>set(old=>({...old,shots:{...old.shots,[index]:{...old.shots[index],...changes}}}))
+ async function importShot(index,file){
+  if(!file)return
+  setPlanning(true);setError('')
+  try{
+   const item=await api('/api/media',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file})
+   if(!['image','video'].includes(item.type))throw Error('Wybierz obraz lub nagranie.')
+   shot(index,{file:item})
+  }catch(error){setError(error.message)}finally{setPlanning(false)}
+ }
+ const missingFootage=Array.from({length:Math.min(12,data.scenes)},(_,i)=>i).some(i=>
+  (data.shots[i]?.mode||data.productionMode)==='documentary'&&data.shots[i]?.file?.type!=='video')
  async function addAudio(role,file){
   if(!file)return
   setPlanning(true);setError('')
@@ -172,7 +187,7 @@ function Wizard({load,tools,active}){
  <div className="tool-card"><label>Temat filmu<input required maxLength={100} value={topic} placeholder="Np. Dlaczego niebo jest niebieskie?" onChange={e=>{title(e.target.value);setDraft(null)}}/></label>
  <fieldset className="film" disabled={planning||!!active}>
  <div className="two">
- <label>Czas filmu (s)<input type="number" min="4" max="60" value={data.duration} onChange={e=>{
+ <label>Docelowy czas (s)<input type="number" min="4" max="60" value={data.duration} onChange={e=>{
   const duration=+e.target.value
   set({...data,duration,scenes:Math.min(12,Math.max(4,Math.round(duration/5)))})
   setDraft(null)
@@ -193,7 +208,23 @@ function Wizard({load,tools,active}){
  </details></fieldset></div>
  <div><fieldset className="film" disabled={planning||!!active}><legend>Smart Reel · {data.scenes} scen · {data.format}</legend>
  {missing.length>0&&<p className="subtle">Brakuje · {missing.join(', ')}</p>}
- <label>Preset<select value={production} onChange={e=>setProduction(e.target.value)}>
+ <label>Tryb produkcji<select value={data.productionMode} onChange={e=>set({...data,productionMode:e.target.value})}>
+  {Object.entries(productionModes).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+ </select></label>
+ <details open={missingFootage}><summary>Tryby scen i własne materiały</summary>
+  {Array.from({length:Math.min(12,data.scenes)},(_,i)=><div key={i}>
+   <label>Scena {i+1}<select value={data.shots[i]?.mode||''} onChange={e=>shot(i,{mode:e.target.value})}>
+    <option value="">Tryb filmu</option>{Object.entries(productionModes).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+   </select></label>
+   <label>Własny lub licencjonowany plik<input type="file" accept=".mp4,.mov,.webm,.png,.jpg,.jpeg,.webp"
+    onChange={e=>importShot(i,e.target.files[0])}/></label>
+   {data.shots[i]?.file&&<><label>Źródło i licencja<input maxLength={300} value={data.shots[i].license||''}
+    onChange={e=>shot(i,{license:e.target.value})}/></label>
+    <button type="button" className="secondary" onClick={()=>shot(i,{file:null,license:''})}>Usuń · {data.shots[i].file.name}</button></>}
+  </div>)}
+ </details>
+ {missingFootage&&<p>Przypisz film do każdej sceny dokumentalnej.</p>}
+ <label>Jakość<select value={production} onChange={e=>setProduction(e.target.value)}>
  <option value="fast">Fast · SDXL i animacja proceduralna</option>
  <option value="quality">Quality · SDXL i wybrane klipy LTX</option>
  <option value="premium">Premium · SDXL i wybrane klipy Wan</option></select></label>
@@ -225,7 +256,7 @@ function Wizard({load,tools,active}){
   <label className="reel-check"><input type="checkbox" checked={!!local.releaseComfy}
    onChange={e=>configure('releaseComfy',e.target.checked)}/> Zwolnij wagi bezczynnego ComfyUI przed planowaniem</label>
  </>}</details>
- <button type="button" disabled={!validSetup||!style.trim()||data.scenes<4||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':provider==='local'?'Utwórz rolkę MP4':'Zaplanuj Smart Reel'}</button>
+ <button type="button" disabled={!validSetup||!style.trim()||missingFootage||data.scenes<4||planning||active||(provider==='local'&&!local.model)} className="primary" onClick={planReel}>{planning?'Planowanie…':provider==='local'?'Utwórz rolkę MP4':'Zaplanuj Smart Reel'}</button>
  {draft&&<><label>Styl ujęć<input value={draft.style} onChange={e=>setDraft({...draft,style:e.target.value})}/></label>
  <p>Przed montażem sprawdź tekst lektora. Na scenę przypada około {Math.round(data.duration/data.scenes*2)} słów.</p>
  {draft.scenes.map((scene,i)=><div key={i}><label>{i+1}. {scene.text} · lektor
@@ -258,7 +289,7 @@ const pages={dashboard:'Dashboard',library:'Projekty',editor:'Edytor workflow',w
 function Progress({r,total}){
  const count=Object.values(r.steps).filter(x=>['done','skipped'].includes(x.state)).length
  const phases={queued:'W kolejce',running:'Generowanie',download:'Pobieranie wyniku',cache_wait:'Oczekuje na identyczne żądanie',gpu_wait:'Oczekuje na GPU',
-  replacing:'Ponowne generowanie obrazu',checking:'Sprawdzanie modeli i VRAM',checking_vram:'Sprawdzanie VRAM',releasing_vram:'Zwalnianie wag modelu',
+  procedural:'Animacja lokalna',replacing:'Ponowne generowanie obrazu',checking:'Sprawdzanie modeli i VRAM',checking_vram:'Sprawdzanie VRAM',releasing_vram:'Zwalnianie wag modelu',
   upload:'Przesyłanie obrazu do lokalnego ComfyUI',encoding:'Kodowanie MP4',
   cancel_accepted:'Wysłano anulowanie',cancel_legacy:'Zadanie w toku może pracować na starszym serwerze',
   cancel_unconfirmed:'Serwer nie potwierdził anulowania'}

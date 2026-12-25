@@ -8,6 +8,38 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 CATALOG = json.loads(Path(__file__).with_name("visual_catalog.json").read_text(encoding="utf-8"))
 TEMPLATES = CATALOG["templates"]
+ProductionMode = Literal["hybrid","2d","3d","documentary","generative","whiteboard","motion","comic"]
+
+
+def subject(text):
+    for name,pattern in (("leaf",r"liś|liśc|leaf|leaves|chlorofil"),("planet",r"ziemi|planet|earth|orbit"),
+                         ("water",r"wod[ayę]|water|drop|rain|deszcz"),("sun",r"słońc|sunlight|sunrise|\bsun\b"),
+                         ("book",r"książ|book|czytan")):
+        if re.search(pattern,text.casefold()):
+            return name
+    return None
+
+
+def production_mode(scene, media=None):
+    mode = scene.get("productionMode")
+    if mode!="hybrid":
+        return mode
+    if media=="video":
+        return "documentary"
+    if media=="image":
+        return "comic" if scene.get("visual",{}).get("template")=="kinetic-typography" else "hybrid"
+    if scene.get("visual",{}).get("bars"):
+        return "motion"
+    text = scene.get("narration","")+" "+scene.get("visualPrompt","")
+    if subject(text)=="leaf" and "chlorofil" in text.casefold():
+        return "3d"
+    if scene.get("index")==2:
+        return "whiteboard"
+    if scene.get("index")==3 and subject(text):
+        return "2d"
+    if scene.get("index")==4:
+        return "motion"
+    return "hybrid"
 
 
 class Bar(BaseModel):
@@ -61,7 +93,7 @@ class Treatment(BaseModel):
 
 class BlenderOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    template: Literal["auto","typography","product","chart","abstract","leaf"] = "auto"
+    template: Literal["auto","typography","product","chart","abstract","leaf","planet","book","water","sun"] = "auto"
     device: Literal["auto","cpu","gpu"] = "auto"
     depth: float = Field(default=.15,ge=.02,le=.6)
     spin: float = Field(default=1,ge=-3,le=3)
@@ -120,9 +152,25 @@ def automatic(text, prompt, bars):
     return "kinetic-typography" if text.endswith("!") else "cinematic-storytelling"
 
 
-def direct(options, narration, prompt, index):
+def direct(options, narration, prompt, index, mode=None):
     """Keep automatic shots on one visual language, with diagrams driven by subject matter."""
     data = options.model_dump(exclude_none=True)
+    if mode and mode!="hybrid":
+        data.update(overlay="none",palette="cinema",typography="sans",easing="ease-in-out")
+        data["renderer"] = {"3d":"blender","documentary":"ffmpeg","motion":"remotion"}.get(mode,"hyperframes-2")
+        if mode=="3d":
+            kind = "chart" if options.bars else subject(narration+" "+prompt) or "product"
+            data["blender"] = dict(template=kind,camera="orbit",samples=1)
+        if mode=="motion" and options.bars:
+            data.update(template="animated-infographics",overlay="bars")
+        if mode=="documentary":
+            data["camera"]="static"
+        if mode in {"2d","whiteboard","motion","comic"}:
+            data["camera"]="static"
+            data["motion"]={}
+        if data.get("transition") in (None,"fade","slide","zoom"):
+            data["transition"]="cut"
+        return Options.model_validate(data)
     if options.bars:
         return options
     data.update(overlay="none",palette="cinema",typography="sans",easing="ease-in-out")

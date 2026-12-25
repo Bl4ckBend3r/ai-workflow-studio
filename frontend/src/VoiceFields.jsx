@@ -23,12 +23,24 @@ export default function VoiceFields({language,value,change}) {
       setSample(URL.createObjectURL(await response.blob()))
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
-  return <details><summary>Lektor · {neural&&value.provider!=='windows'?'Gosia · Piper':'Windows'}</summary>
+  return <details><summary>Lektor · {value.provider==='local'?'Lokalne API':neural&&value.provider!=='windows'?'Gosia · Piper':'Windows'}</summary>
     <label>Głos<select value={value.provider} onChange={e=>update('provider',e.target.value)}>
       <option value="auto">Automatycznie</option>
       <option value="piper" disabled={!neural}>Gosia · polski głos neuronowy{neural?'':' · niedostępny'}</option>
       <option value="windows" disabled={!available.windows}>Głos Windows</option>
+      <option value="local">Lokalny neuronowy TTS · API zgodne z OpenAI</option>
     </select></label>
+    {value.provider==='local'&&<>
+      <label>Port 127.0.0.1<input type="number" min="1" max="65535" value={value.port??8880}
+        onChange={e=>update('port',+e.target.value)}/></label>
+      <label>Model<input value={value.model??'tts-1'} onChange={e=>update('model',e.target.value)}/></label>
+      <label>Głos<input value={value.speaker??'pl'} onChange={e=>update('speaker',e.target.value)}/></label>
+    </>}
+    {(value.provider==='local'||(neural&&value.provider!=='windows'))&&<label>Styl mowy
+      <select value={value.style??'natural'} onChange={e=>update('style',e.target.value)}>
+        <option value="natural">Naturalny</option><option value="calm">Spokojny</option>
+        <option value="expressive">Ekspresyjny</option>
+      </select></label>}
     <label>Tempo · {value.speed.toFixed(2)}×<input type="range" min=".8" max="1.25" step=".05"
       value={value.speed} onChange={e=>update('speed',+e.target.value)}/></label>
     <label>Pauza między zdaniami · {value.pause.toFixed(2)} s<input type="range" min="0" max=".8" step=".05"
