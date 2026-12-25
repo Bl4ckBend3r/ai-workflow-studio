@@ -149,7 +149,7 @@ def align_speech(scenes, audio):
         offset += scene["duration"]
 
 
-def write_ass(scenes, target, size):
+def write_ass(scenes, target, size, word_style=None):
     width,height = size
     font = round(min(size)*.055)
     lines = ["[Script Info]","ScriptType: v4.00+",f"PlayResX: {width}",f"PlayResY: {height}",
@@ -159,10 +159,25 @@ def write_ass(scenes, target, size):
              "[Events]","Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     def clock(seconds):
         return fmt_time(seconds).replace(",",".")[:-1]
+    if word_style:
+        from backend import word_captions
+        font = round(min(size)*word_style.size/100)
+        position = {"top":8,"center":5,"bottom":2}[word_style.position]
+        color = word_captions.ass_color(word_style.color)[:-1]
+        lines[4] = (f"Style: Main,{word_style.font},{font},{color},{color},&H90171717,&H60000000,"
+                    f"-1,0,0,0,100,100,0,0,1,{width*word_style.outline/100:.1f},2,{position},"
+                    f"{width//10},{width//10},{round(height*.18)},1")
     offset = 0
     count = 0
     for scene in scenes:
         for cue in scene["captions"]:
+            if word_style:
+                for start,end,content in word_captions.events(cue,word_style):
+                    a,b = clock(offset+start),clock(offset+end)
+                    if a!=b:
+                        lines.append(f'Dialogue: 0,{a},{b},Main,,0,0,0,,{content}')
+                        count += 1
+                continue
             # Only the fixed style tags below are interpreted by libass.
             words = re.sub(r"[{}\\]","",cue["text"]).split()
             if not words:

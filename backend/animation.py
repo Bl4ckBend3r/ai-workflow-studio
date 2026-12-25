@@ -31,12 +31,16 @@ class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     speech: narration.Voice = Field(default_factory=lambda:narration.Voice(provider="windows"))
     asset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
+    referenceAsset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
+    referenceApproved: bool = Field(default=False,strict=True)
     cuts: list[float] = Field(default_factory=list,max_length=11)
 
     @model_validator(mode="after")
     def explicit_voice(self):
         if self.speech.provider=="auto":
             raise ValueError("Wybierz konkretny głos do odsłuchu.")
+        if self.referenceAsset and (self.asset or self.speech.provider!="chatterbox" or not self.referenceApproved):
+            raise ValueError("Potwierdź zgodę na użycie nagrania referencyjnego w Chatterbox.")
         return self
 
 
@@ -87,9 +91,20 @@ def recordings(root, folder, board, voice):
                          str(target)],folder,timeout=90)
             tracks.append(target)
     else:
-        tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech)
+        reference = None
+        if voice.referenceAsset:
+            reference,item = media.find(root,voice.referenceAsset)
+            if item["type"]!="audio" or reference.suffix!=".wav":
+                raise ValueError("Nagranie referencyjne musi być plikiem WAV.")
+            length = reel.length_of(media.probe(reference,"wav"),"audio")
+            if not 3<=length<=30:
+                raise ValueError("Nagranie referencyjne musi trwać od 3 do 30 sekund.")
+        tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
     lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
     frames = [max(12,math.ceil(d*24)) for d in lengths]
+    if voice.speech.provider=="chatterbox" and not voice.asset:
+        for i in range(len(frames)-1):
+            frames[i] += round(voice.speech.pause*24)
     spare = max(0,round(board["duration"]*24)-sum(frames))
     elapsed = 0
     for i,scene in enumerate(scenes):

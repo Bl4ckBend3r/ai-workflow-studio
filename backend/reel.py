@@ -57,6 +57,8 @@ class SubtitleStyle(BaseModel):
     model_config = ConfigDict(extra="forbid")
     font: Literal["Arial", "Georgia", "Consolas", "Verdana"] = "Arial"
     color: str = Field(default="#ffffff", pattern=r"^#[0-9A-Fa-f]{6}$")
+    activeColor: str = Field(default="#ffff00", pattern=r"^#[0-9A-Fa-f]{6}$")
+    highlight: Literal["color","underline","outline"] = "color"
     size: float = Field(default=5, ge=2, le=12, allow_inf_nan=False)
     position: Literal["bottom", "center", "top"] = "bottom"
     outline: float = Field(default=0.36, ge=0, le=1, allow_inf_nan=False)
@@ -401,7 +403,9 @@ def scene_key(scene, settings, versions, known):
     if scene.get("direction"):
         config.update(direction=scene["direction"],subject=scene.get("subject"))
     if scene.get("illustration"):
-        config.update(illustration=scene["illustration"],variation=scene["variation"],story=scene["story"],
+        config.pop("style")
+        config["tools"].pop("pipeline",None)
+        config.update(illustration=scene["illustration"],variation=scene["variation"],story=scene.get("story",""),
                       art=versions.get("illustration"))
     if scene.get("renderMode") == "ffmpeg":
         config["renderer"] = "ffmpeg"
@@ -622,7 +626,8 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg, caption_scenes=None
         video_map = ["-map",f"[{current}]"]
         default_encoder = "libx264"
         audio_index = len(clips)
-    if settings.editorial and reel_audio.write_ass(caption_scenes or scenes,folder/"captions.ass",dimensions(settings)):
+    if settings.editorial and reel_audio.write_ass(caption_scenes or scenes,folder/"captions.ass",dimensions(settings),
+                                                    settings.captionStyle if settings.animation2d else None):
         if video_filter:
             video_filter[-1] += f";[{current}]ass=captions.ass[captioned]"
             video_map = ["-map","[captioned]"]
@@ -777,7 +782,10 @@ def render(settings, received, root, folder, *, selected=None):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",shots,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking,normalize=settings.editorial)
-    if settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
+    if settings.animation2d and audio:
+        from backend import word_captions
+        word_captions.transcribe(compiled,audio,root/"cache"/"word-captions")
+    elif settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
         reel_audio.align_speech(compiled,audio)
     encoding = assemble(folder,clips,shots,settings,audio,tools["ffmpeg"],compiled)
     duration = sum(s["duration"] for s in compiled)

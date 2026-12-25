@@ -145,6 +145,12 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
         <Select label="Pozycja napisów" options={{bottom:'Dół',center:'Środek',top:'Góra'}}
           value={style.position || 'bottom'} onChange={v => editStyle('position', v)}/>
         <label>Kolor<input type="color" value={style.color || '#ffffff'} onChange={e => editStyle('color', e.target.value)}/></label>
+        {value.animation2d&&<>
+          <label>Aktywne słowo<input type="color" value={style.activeColor||'#ffff00'}
+            onChange={e=>editStyle('activeColor',e.target.value)}/></label>
+          <Select label="Podświetlenie" options={{color:'Kolor',underline:'Podkreślenie',outline:'Obrys'}}
+            value={style.highlight||'color'} onChange={v=>editStyle('highlight',v)}/>
+        </>}
         <NumberField label="Rozmiar (%)" value={style.size ?? 5} min={2} max={12} onChange={v => editStyle('size', v)}/>
         <NumberField label="Obrys (%)" value={style.outline ?? 0.36} max={1} step={0.01} onChange={v => editStyle('outline', v)}/>
       </div>

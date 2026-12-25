@@ -116,9 +116,10 @@ def whisper_device(mode: Device, binary: str, cwd: Path):
 
 def transcribe(binary, recording, model, folder, mode: Device, runner=run_command):
     device, half = whisper_device(mode, binary, folder)
+    recordings = recording if isinstance(recording,(list,tuple)) else [recording]
 
     def invoke(selected, fp16):
-        runner([binary,str(recording),"--model",str(model),"--output_format","all","--language","pl",
+        runner([binary,*map(str,recordings),"--model",str(model),"--output_format","all","--language","pl",
                 "--device",selected,"--fp16",str(fp16),"--word_timestamps","True"],
                folder, timeout=300, env=tool_environment("ffmpeg","ffprobe"))
 

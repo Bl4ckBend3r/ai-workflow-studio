@@ -1,0 +1,127 @@
+"""Polish narration alignment and shared ASS events for preview and export."""
+import re
+import json
+import hashlib
+import tempfile
+import unicodedata
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from backend import acceleration
+from backend.tool_resolver import resolve_tool
+
+
+def normalize(word):
+    word = unicodedata.normalize("NFC",word).casefold()
+    return re.sub(r"[^\w]","",word)
+
+
+def align(cue, observed):
+    tokens = cue["text"].split()
+    spoken = [w for w in observed if normalize(w["text"])]
+    matcher = SequenceMatcher(None,[normalize(t) for t in tokens],
+                              [normalize(w["text"]) for w in spoken],autojunk=False)
+    timed = {}
+    for tag,a,b,c,d in matcher.get_opcodes():
+        if tag=="equal" or (tag=="replace" and b-a==d-c):
+            for i,j in zip(range(a,b),range(c,d)):
+                if tag=="equal" or SequenceMatcher(None,normalize(tokens[i]),normalize(spoken[j]["text"])).ratio()>=.65:
+                    timed[i] = spoken[j]
+    if not timed:
+        raise ValueError("Whisper nie rozpoznał słów sceny. Sprawdź nagranie i tekst.")
+    groups = []
+    start = 0
+    for i,token in enumerate(tokens):
+        if i>start and (i-start>=6 or len(" ".join(tokens[start:i+1]))>36 or
+                        (i-start>=3 and tokens[i-1].endswith((",",".","!","?")))):
+            if i in timed:
+                groups.append((start,i))
+                start = i
+    groups.append((start,len(tokens)))
+    result = []
+    for a,b in groups:
+        left = cue["start"] if a==0 else timed[a]["start"]
+        right = cue["end"] if b==len(tokens) else timed[b]["start"]
+        if right<=left:
+            raise ValueError("Niepoprawne czasy słów Whisper.")
+        words = [dict(timed[i],text=tokens[i],index=i-a) for i in range(a,b) if i in timed]
+        result.append(dict(start=left,end=right,text=" ".join(tokens[a:b]),words=words))
+    return result
+
+
+def transcribe(scenes, audio, cache=None):
+    from backend.reel_audio import parse_words
+    binary = resolve_tool("whisper")
+    model = Path.home()/".cache/whisper/base.pt"
+    if not binary or not model.is_file():
+        raise ValueError("Napisy słowo po słowie wymagają Whisper CUDA i lokalnego modelu base.pt.")
+    # The approved takes are the final voice track. Mixing adds gain, silence and
+    # offsets, but does not touch the speech clock. Run Whisper once for the batch.
+    takes = [next((l["path"] for l in scene["layers"] if l["role"]=="voice"),None) for scene in scenes]
+    if not all(takes):
+        raise ValueError("Brak nagrania lektora do synchronizacji.")
+    if cache:
+        cache.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=audio.parent) as tmp:
+        folder = Path(tmp)
+        paths = []
+        targets = []
+        requests = []
+        for i,take in enumerate(takes):
+            with take.open("rb") as source:
+                digest = hashlib.file_digest(source,"sha256").hexdigest()
+            key = hashlib.sha256(f"pl-base-v1:{model.stat().st_mtime_ns}:{digest}".encode()).hexdigest()
+            target = cache/(key+".json") if cache else None
+            targets.append(target)
+            if target and target.is_file():
+                paths.append(target)
+                continue
+            local = folder/f"take-{i:02}.wav"
+            local.write_bytes(take.read_bytes())
+            requests.append(local)
+            paths.append(local.with_suffix(".json"))
+        if requests:
+            acceleration.transcribe(binary,requests,model,folder,"gpu")
+        transcripts = [parse_words(path) for path in paths]
+        if cache:
+            for path,target,words in zip(paths,targets,transcripts):
+                if path.parent!=folder:
+                    continue
+                path.write_text(json.dumps({"words":words},ensure_ascii=False),encoding="utf-8")
+                path.replace(target)
+    for scene,words in zip(scenes,transcripts):
+        cues = []
+        for cue in scene["captions"]:
+            local = [dict(w,end=min(cue["end"],w["end"])) for w in words if cue["start"]<=w["start"]<cue["end"]]
+            cues.extend(align(cue,local))
+        scene["captions"] = cues
+
+
+def ass_color(value):
+    return "&H"+(value[5:7]+value[3:5]+value[1:3]).upper()+"&"
+
+
+def events(cue,style):
+    """Nonoverlapping intervals preserve the full line during pauses."""
+    tokens = [re.sub(r"[{}\\]","",word) for word in cue["text"].split()]
+    plain = " ".join(tokens)
+    cursor = cue["start"]
+    tag = r"\1c"+ass_color(style.activeColor)
+    if style.highlight=="underline":
+        tag += r"\u1"
+    elif style.highlight=="outline":
+        tag += r"\3c"+ass_color(style.activeColor)+r"\bord4"
+    for word in cue.get("words",[]):
+        start = max(cursor,word["start"])
+        end = min(cue["end"],word["end"])
+        if end<=start or not 0<=word["index"]<len(tokens):
+            continue
+        if cursor<start:
+            yield cursor,start,plain
+        index = word["index"]
+        active = tokens.copy()
+        active[index] = "{"+tag+"}"+active[index]+r"{\r}"
+        yield start,end," ".join(active)
+        cursor = end
+    if cursor<cue["end"]:
+        yield cursor,cue["end"],plain

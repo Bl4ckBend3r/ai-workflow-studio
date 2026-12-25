@@ -480,8 +480,10 @@ class VoicePreview(BaseModel):
 
 @app.get("/api/reel/voices")
 def reel_voices():
+    from backend import chatterbox
     voices = [v for v in ("gosia","darkman") if reel.narration.piper_runtime(v)]
-    return {"piper":bool(voices),"piperVoices":voices,"mms":bool(reel.narration.mms_runtime()),"windows":os.name=="nt"}
+    return {"piper":bool(voices),"piperVoices":voices,"mms":bool(reel.narration.mms_runtime()),
+            "windows":os.name=="nt","chatterbox":bool(chatterbox.runtime())}
 
 
 @app.post("/api/reel/voice-preview")

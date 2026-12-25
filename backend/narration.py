@@ -16,7 +16,7 @@ from backend.tool_resolver import data_roots, resolve_tool
 
 class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: Literal["auto","windows","piper","local","mms"] = "auto"
+    provider: Literal["auto","windows","piper","local","mms","chatterbox"] = "auto"
     piperVoice: Literal["gosia","darkman"] = "gosia"
     device: Literal["auto","cpu","gpu"] = "auto"
     style: Literal["natural","calm","expressive"] = "natural"
@@ -63,6 +63,11 @@ def mms_runtime():
 
 
 def provider(voice, culture):
+    if voice.provider=="chatterbox":
+        from backend import chatterbox
+        if culture!="pl-PL" or not chatterbox.runtime():
+            raise ValueError("Chatterbox V3 wymaga lokalnych wag i języka polskiego.")
+        return "chatterbox"
     if voice.provider=="local":
         return "local"
     if voice.provider=="mms":
@@ -124,7 +129,7 @@ def local_speech(voice, text):
         conn.close()
 
 
-def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None = None) -> list[Path]:
+def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None = None, *, reference=None) -> list[Path]:
     if voice:
         if culture=="pl-PL":
             # Keep written abbreviations in the captions. User pronunciations take priority.
@@ -133,6 +138,9 @@ def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None
             voice = voice.model_copy(update={"pronunciation":words})
         lines = [voice.spoken(line) for line in lines]
         engine = provider(voice,culture)
+        if engine=="chatterbox":
+            from backend import chatterbox
+            return chatterbox.synthesize(folder,lines,voice,reference)
         if engine=="mms":
             python,model = mms_runtime()
             audio = folder/"narration"

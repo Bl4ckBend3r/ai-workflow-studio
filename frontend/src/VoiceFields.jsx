@@ -14,7 +14,7 @@ export default function VoiceFields({language,value,change,explicit=false}) {
   const update=(key,v)=>{setSample('');change({...value,[key]:v})}
   const neural=available.piper&&language==='pl-PL'
   const piperVoice=value.piperVoice==='darkman'?'Darkman':'Gosia'
-  const label={local:'Lokalne API',mms:'MMS · polski',windows:'Windows'}[value.provider]||
+  const label={local:'Lokalne API',mms:'MMS · polski',windows:'Windows',chatterbox:'Chatterbox V3 · CUDA'}[value.provider]||
     (neural?piperVoice+' · Piper':'Windows')
   async function preview(){
     setBusy(true);setError('')
@@ -29,6 +29,7 @@ export default function VoiceFields({language,value,change,explicit=false}) {
   return <details><summary>Lektor · {label}</summary>
     <label>Głos<select value={value.provider} onChange={e=>update('provider',e.target.value)}>
       {!explicit&&<option value="auto">Automatycznie</option>}
+      {explicit&&<option value="chatterbox" disabled={!available.chatterbox}>Chatterbox V3 · CUDA{available.chatterbox?'':' · niedostępny'}</option>}
       <option value="piper" disabled={!neural}>Piper · CPU{neural?'':' · niedostępny'}</option>
       <option value="mms" disabled={!available.mms||language!=='pl-PL'}>MMS Polish · CUDA / CPU · niekomercyjny{available.mms?'':' · niedostępny'}</option>
       <option value="windows" disabled={!available.windows}>Głos Windows</option>
@@ -47,13 +48,13 @@ export default function VoiceFields({language,value,change,explicit=false}) {
       <label>Model<input value={value.model??'tts-1'} onChange={e=>update('model',e.target.value)}/></label>
       <label>Głos<input value={value.speaker??'pl'} onChange={e=>update('speaker',e.target.value)}/></label>
     </>}
-    {(value.provider==='local'||value.provider==='mms'||(neural&&value.provider!=='windows'))&&<label>Styl mowy
+    {(['local','mms','chatterbox'].includes(value.provider)||(neural&&value.provider!=='windows'))&&<label>Styl mowy
       <select value={value.style??'natural'} onChange={e=>update('style',e.target.value)}>
         <option value="natural">Naturalny</option><option value="calm">Spokojny</option>
         <option value="expressive">Ekspresyjny</option>
       </select></label>}
-    <label>Tempo · {value.speed.toFixed(2)}×<input type="range" min=".8" max="1.25" step=".05"
-      value={value.speed} onChange={e=>update('speed',+e.target.value)}/></label>
+    {value.provider!=='chatterbox'&&<label>Tempo · {value.speed.toFixed(2)}×<input type="range" min=".8" max="1.25" step=".05"
+      value={value.speed} onChange={e=>update('speed',+e.target.value)}/></label>}
     <label>Pauza między zdaniami · {value.pause.toFixed(2)} s<input type="range" min="0" max=".8" step=".05"
       value={value.pause} onChange={e=>update('pause',+e.target.value)}/></label>
     <div className="two"><label>Słowo<input maxLength={48} value={word} onChange={e=>setWord(e.target.value)}/></label>

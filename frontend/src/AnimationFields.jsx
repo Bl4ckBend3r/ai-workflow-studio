@@ -53,13 +53,14 @@ export function StudioFields({data,change,disabled}){
 export function TakeFields({value,change,disabled,api}){
   const [error,setError]=useState('')
   const [cuts,setCuts]=useState((value.cuts||[]).join(', '))
-  async function upload(file){
+  async function upload(file,reference=false){
     if(!file)return
     try{
       const item=await api('/api/media',{method:'POST',headers:{'Content-Type':'application/octet-stream',
         'X-Filename':encodeURIComponent(file.name)},body:file})
       if(item.type!=='audio')throw Error('Wybierz nagranie audio.')
-      change({...value,asset:item.asset})
+      if(reference&&item.format!=='wav')throw Error('Wybierz nagranie WAV.')
+      change({...value,asset:reference?null:item.asset,referenceAsset:reference?item.asset:null,referenceApproved:false})
       setError('')
     }catch(e){setError(e.message)}
   }
@@ -72,7 +73,18 @@ export function TakeFields({value,change,disabled,api}){
         change({...value,cuts:text.split(',').filter(x=>x.trim()).map(Number)})
       }}/></label>
       <button className="secondary" onClick={()=>change({...value,asset:null,cuts:[]})}>Wybierz syntezę mowy</button></>:
-      <VoiceFields explicit language="pl-PL" value={value.speech} change={speech=>change({...value,speech})}/>}
+      <VoiceFields explicit language="pl-PL" value={value.speech} change={speech=>change({...value,speech,
+        ...(speech.provider==='chatterbox'?{}:{referenceAsset:null,referenceApproved:false})})}/>}
+    {!value.asset&&value.speech.provider==='chatterbox'&&<>
+      <label>Głos referencyjny · WAV, 3–30 s<input type="file" accept=".wav" onChange={e=>upload(e.target.files[0],true)}/></label>
+      {value.referenceAsset&&<>
+        <audio controls src={'/api/media/'+value.referenceAsset}/>
+        <label><input type="checkbox" checked={!!value.referenceApproved}
+          onChange={e=>change({...value,referenceApproved:e.target.checked})}/> Mam zgodę na użycie tego głosu</label>
+        <button className="secondary" onClick={()=>change({...value,referenceAsset:null,referenceApproved:false})}>Usuń wzorzec</button>
+        <p>Odsłuch wzorca po uruchomieniu workflow.</p>
+      </>}
+    </>}
     {error&&<p role="alert">{error}</p>}
   </fieldset>
 }
