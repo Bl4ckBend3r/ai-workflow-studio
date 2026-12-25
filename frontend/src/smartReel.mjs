@@ -37,8 +37,18 @@ export function productionScenes(plan, data, renderer, production) {
     const choice = data.shots?.[i]
     const productionMode = choice?.mode || data.productionMode || 'hybrid'
     if (productionMode==='hybrid' && i===2) visual.transition='match'
+    const sizes = [['wide','medium'],['medium','close'],['close','macro'],['aerial','medium']]
+    const detail = /macro|zbliżeni|close.up|detail/i.test(scene.visualPrompt||'')
+    const framing = detail ? ['medium','macro'] : sizes[i%sizes.length]
+    const direction = {profile:data.profile||'natural', shots:framing.map((size,j)=>({
+      size,weight:j?1:1.35,transition:j?'match':i?'crossfade':'cut'
+    }))}
+    if (choice?.file?.type==='video'||productionMode==='generative'||visual.bars)
+      direction.shots = [{size:'medium',move:choice?.file?.type==='video'?'hold':'orbit'}]
+    if (choice?.detail) direction.shots[1] = {size:'close',reference:'detail-'+i,transition:'match'}
     return {...scene, id:`scene-${i+1}`, duration:Math.floor((end-start)*1000/data.fps)/1000, visual,
-      productionMode, ...(choice?.file?{mediaSource:'shot-'+i,stockLicense:choice.license||''}:{})}
+      productionMode, ...(data.director===false?{}:{direction}),
+      ...(choice?.file?{mediaSource:'shot-'+i,stockLicense:choice.license||''}:{})}
   })
   if (production !== 'fast' && !scenes.some(scene=>scene.motionPrompt)) {
     const shot = scenes.find((scene,i)=>i>0 && !scene.visual.bars && !scene.visual.counter)
@@ -64,11 +74,18 @@ export function reelWorkflow({name, scenes, data, style, production, automatic, 
   const edges=automatic ? [edge('reel0','reel2','json','json')] :
     [edge('reel0','reel1','json','any'),edge('reel1','reel2','any','json')]
   edges.push(edge('reel2','reel3','timeline','timeline'),edge('reel2','reel3','image','image'))
-  if (production!=='fast'||scenes.some(s=>s.mediaSource||s.productionMode==='generative'))
+  if (production!=='fast'||scenes.some(s=>s.mediaSource||s.productionMode==='generative'||s.direction?.shots.some(x=>x.reference)))
     edges.push(edge('reel2','reel3','video','video'))
   edges.push(edge('reel3','reel4','video','any'))
   attachAudio(nodes,edges,audio,edge)
   scenes.forEach((scene,i)=>{
+    const detail = data.shots?.[i]?.detail
+    if(detail && scene.direction?.shots.some(s=>s.reference==='detail-'+i)){
+      const id='detail-'+i
+      nodes.push({id,position:{x:540,y:310+i*190},data:{kind:'media',label:detail.name,
+        asset:detail.asset,assetName:detail.name,assetType:detail.type}})
+      edges.push(edge(id,'reel2',detail.type,detail.type))
+    }
     const file = data.shots?.[i]?.file
     if(!file||!scene.mediaSource)return
     const id=scene.mediaSource

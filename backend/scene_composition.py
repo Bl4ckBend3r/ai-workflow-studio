@@ -5,6 +5,7 @@ import json
 def compose(scene):
     visual = scene["visual"]
     config = dict(visual["composition"], bars=visual["bars"], board=scene["productionMode"]=="whiteboard")
+    config["direction"] = scene.get("direction")
     if config["process"]=="data" and not config["bars"]:
         raise ValueError("Wykres wymaga danych sceny.")
     css = """
@@ -168,6 +169,13 @@ function art(t){
  g.setTransform(1,0,0,1,0,0);g.fillStyle=gradient(0,H, ...sky);g.fillRect(0,0,W,H);
  const scale=Math.max(W/540,H/960);
  g.translate(W/2,H/2);g.scale(scale,scale);
+ if(setting.direction){
+   const d=setting.direction, [a,b]=d.keys, mix=k=>a[k]+(b[k]-a[k])*t;
+   g.translate(mix('x')*5.4,mix('y')*9.6);
+   g.rotate(mix('rotation')*Math.PI/180);
+   g.scale(mix('scale'),mix('scale'));
+   t=d.phase+d.span*t;
+ }
  const shift=phase==='clouds'?45:phase==='rain'?30-56*t:phase==='river'?-38*t:phase==='evaporation'?42*t:0;
  g.translate(-270,-480+shift);
  if(phase==='growth')growth(t);else if(phase==='data')chart(t);else water(t);

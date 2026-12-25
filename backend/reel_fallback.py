@@ -26,12 +26,38 @@ def render(scene, folder, ffmpeg, size, fps, preset, subtitles, *, foreground=Fa
         fit = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,format=rgba,"
                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0" if layer.get("graphic") else
                f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}")
+        if scene.get("direction") and not layer.get("graphic"):
+            first,last = scene["direction"]["keys"]
+            scale = first["scale"]
+            w,h = [2*round(v*scale/2) for v in size]
+            def position(axis,dim):
+                start = first[axis]*dim/100
+                delta = (last[axis]-first[axis])*dim/100
+                center = "iw-ow" if axis=="x" else "ih-oh"
+                return f"({center})/2-({start})-({delta})*n/{max(1,scene['frames']-1)}"
+            fit = (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                   f"crop={width}:{height}:x='{position('x',width)}':y='{position('y',height)}'")
+            grade = {"natural":"eq=contrast=1.04:saturation=1.05","warm":"colorbalance=rs=.045:bs=-.04",
+                     "cool":"colorbalance=rs=-.03:bs=.04","noir":"hue=s=0,eq=contrast=1.22"}
+            fit += ","+grade[scene["direction"]["profile"]]
         if not image and scene.get("productionMode") in {"documentary","generative"}:
             fit += f",tpad=stop_mode=clone:stop_duration={duration}"
             end = duration
+        x,y = "0","0"
+        if layer.get("graphic") and scene.get("direction"):
+            direction = scene["direction"]
+            q = f"({direction['phase']}+t*{direction['span']}/{duration})"
+            action = direction["action"]
+            if action!="none":
+                x = f"W*.32*({q}-.5)"
+                y = f"H*.08*cos(2*PI*{q})"
+                if action=="orbit":
+                    x = f"W*.24*sin(2*PI*{q})"
+                if action in ("rise","fall"):
+                    y = f"H*{'-' if action=='rise' else ''}.85*({q}-.5)"
         filters += [
             f"[{i}:v]{fit},setsar=1,setpts=PTS-STARTPTS+{start}/TB[media{i}]",
-            f"[{previous}][media{i}]overlay=eof_action=pass:repeatlast=0:"
+            f"[{previous}][media{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0:"
             f"enable='gte(t,{start})*lt(t,{end})'[base{i}]",
         ]
         previous = f"base{i}"

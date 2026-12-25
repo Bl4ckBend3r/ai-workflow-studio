@@ -106,6 +106,12 @@ def visual_overlay(visual, overlay, engine2=False):
 def composition(scene, width, height, preset, subtitles, *, preview=False, react=False):
     from backend import scene_art
     art_css, art_markup, art_script = scene_art.compose(scene)
+    shot_script = ""
+    if scene.get("direction"):
+        from backend import director
+        grade,foreground,shot_script = director.treatment(scene)
+        art_css += grade
+        art_markup += foreground
     bg, accent, ink = preset.colors
     font = preset.font
     visual = scene.get("visual")
@@ -138,7 +144,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
         elif layer["role"] == "video":
             # HyperFrames captures native video frames using its standard clip contract.
             track += 1
-            media_parts.append(f'<video id="media-{track}" class="media layer clip" {timing} muted playsinline '
+            media_parts.append(f'<video id="media-{track}" class="{media_class} clip" {timing} muted playsinline '
                                f'data-start="{start}" data-duration="{end-start:.8f}" data-track-index="{track}" '
                                f'src="{layer["file"]}"></video>')
         elif layer["role"] == "text":
@@ -213,6 +219,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
     {hyperframes_engine.timeline(visual) if engine2 else ''}
     {hyperframes_engine.placement_timeline(placements) if placements else ''}
     {art_script}
+    {shot_script}
     let time=0;
     function seek(t){{
       time=t;
@@ -249,6 +256,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
       }});
       {'seekLayers(t);' if engine2 else ''}
       {'seekPlacements(t);' if placements else ''}
+      {'directShot(t);' if shot_script else ''}
       words.forEach(el=>{{el.style.color=t>=+el.dataset.wordStart&&t<+el.dataset.wordEnd?'var(--accent)':'';}});
       return tl;
     }}

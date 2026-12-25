@@ -3,6 +3,46 @@ import SceneVisualFields from './SceneVisualFields'
 import QualityReport from './QualityReport'
 import {productionModes} from './smartReel.mjs'
 
+const controls = {
+  size:['Plan',{wide:'Szeroki',medium:'Średni',close:'Zbliżenie',macro:'Makro',aerial:'Z lotu ptaka'}],
+  renderer:['Silnik',{auto:'Scena','hyperframes-2':'HyperFrames',remotion:'Remotion',blender:'Blender',ffmpeg:'FFmpeg'}],
+  move:['Kamera',{auto:'Auto',hold:'Stała',pan:'Panorama',tilt:'Pion',track:'Jazda',orbit:'Orbita',follow:'Śledzenie'}],
+  transition:['Wejście',{cut:'Cięcie',match:'Dopasowanie kadru',crossfade:'Przenikanie'}],
+  action:['Ruch obiektu',{auto:'Auto',none:'Brak',drift:'Dryf',fall:'Opadanie',rise:'Wznoszenie',orbit:'Orbita'}]
+}
+
+function Shots({direction,edit,media}) {
+  const shots=direction?.shots||[]
+  const save=patch=>edit('direction',{profile:'natural',...direction,...patch})
+  const update=(i,key,value)=>save({shots:shots.map((s,j)=>j===i?{...s,[key]:value}:s)})
+  return <details><summary>Ujęcia · {shots.length}</summary>
+    {shots.length>0&&<label>Profil<select value={direction.profile} onChange={e=>save({profile:e.target.value})}>
+      <option value="natural">Naturalny</option><option value="warm">Ciepły</option>
+      <option value="cool">Chłodny</option><option value="noir">Noir</option>
+    </select></label>}
+    {shots.map((s,i)=><details key={i}><summary>{i+1} · {controls.size[1][s.size||'medium']}</summary>
+      {Object.entries(controls).map(([key,[label,values]])=><label key={key}>{label}
+        <select value={s[key]||(key==='size'?'medium':Object.keys(values)[0])} onChange={e=>update(i,key,e.target.value)}>
+          {Object.entries(values).map(([value,name])=><option key={value} value={value}>{name}</option>)}
+        </select></label>)}
+      {['reference','foreground'].map(key=><label key={key}>{key==='reference'?'Tło':'Pierwszy plan'}
+        <select value={s[key]||''} onChange={e=>update(i,key,e.target.value||null)}>
+          <option value="">{key==='reference'?'Media sceny':'Brak'}</option>
+          {media.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+        </select></label>)}
+      {Object.entries({weight:['Waga czasu',.1,10],offset:['Start źródła (s)',0,600],
+        focusX:['Punkt X',0,1],focusY:['Punkt Y',0,1]}).map(([key,[label,min,max]])=><label key={key}>{label}
+          <input type="number" step=".01" min={min} max={max} value={s[key]??({weight:1,offset:0}[key]??.5)}
+            onChange={e=>{const n=e.target.valueAsNumber;if(n>=min&&n<=max)update(i,key,n)}}/>
+        </label>)}
+      <button type="button" className="secondary" onClick={()=>shots.length===1?edit('direction',null):
+        save({shots:shots.filter((_,j)=>j!==i)})}>Usuń ujęcie</button>
+    </details>)}
+    <button type="button" className="secondary" disabled={shots.length>=8}
+      onClick={()=>save({shots:[...shots,{size:shots.length?'close':'wide',transition:shots.length?'match':'cut'}]})}>Dodaj ujęcie</button>
+  </details>
+}
+
 export default function SceneEditor({scene,sources,change,add,history,undo,redo,restore,actions,disabled,quality}) {
   const [version,setVersion] = useState('')
   const [error,setError] = useState('')
@@ -58,6 +98,7 @@ export default function SceneEditor({scene,sources,change,add,history,undo,redo,
           <option value={scene.mediaSource}>{scene.mediaSource}</option>}
         {media.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
       </select></label>
+      <Shots direction={scene.direction} edit={edit} media={media}/>
       <label>Tekst narracji<textarea rows="2" maxLength="500" placeholder="Z tytułu sceny"
         value={scene.narration || ''} onChange={event=>edit('narration',event.target.value)}/></label>
       <div className="timeline-toolbar">

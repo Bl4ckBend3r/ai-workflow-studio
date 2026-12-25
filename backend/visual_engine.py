@@ -58,6 +58,9 @@ def production_mode(scene, media=None):
         return "motion" if process=="river" else "2d"
     if subject(text)=="leaf" and "chlorofil" in text.casefold():
         return "3d"
+    if scene.get("direction"):
+        # A shot planner can use the scene's still when no semantic animation exists.
+        return "hybrid"
     if scene.get("index")==2:
         return "whiteboard"
     if scene.get("index")==3 and subject(text):

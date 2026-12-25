@@ -2,6 +2,18 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {productionScenes, attachAudio, reelWorkflow} from './smartReel.mjs'
 
+test('director preserves reference video and independent scene duration',()=>{
+  const data={duration:10,fps:24,profile:'noir',shots:{0:{detail:{type:'video',name:'detail.mp4',asset:'v'}}}}
+  const scenes=productionScenes({scenes:[{text:'Port'}]},data,'auto','fast')
+  assert.equal(scenes[0].direction.profile,'noir')
+  assert.equal(scenes[0].direction.shots[1].reference,'detail-0')
+  assert.equal(scenes[0].duration,10)
+  const flow=reelWorkflow({scenes,data,automatic:true,production:'fast',audio:{}},
+    (source,target,sourceHandle)=>({source,target,sourceHandle}))
+  assert.ok(flow.edges.some(e=>e.source==='detail-0'&&e.target==='reel2'))
+  assert.ok(flow.edges.some(e=>e.source==='reel2'&&e.target==='reel3'&&e.sourceHandle==='video'))
+})
+
 test('per-scene licensed video and global mode are independent of quality',()=>{
   const data = {duration:10,fps:24,productionMode:'2d',shots:{
     1:{mode:'documentary',file:{type:'video',name:'river.mp4',asset:'file'},license:'CC BY · author'}

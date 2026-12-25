@@ -4,6 +4,7 @@ import re
 
 from pydantic import BaseModel, Field
 from backend.visual_engine import Options, ProductionMode
+from backend.director import Direction
 from backend.reel_quality import Fixes
 
 MAX_SCENES = 60
@@ -19,6 +20,7 @@ class Scene(BaseModel):
     motionPrompt: str = Field(default="", max_length=1500)
     mediaSource: str | None = Field(default=None, pattern=SCENE_ID)
     productionMode: ProductionMode | None = None
+    direction: Direction | None = None
     stockLicense: str = Field(default="",max_length=300)
     narration: str = Field(default="", max_length=500)
     variation: int = Field(default=0, ge=0, le=1000000)
@@ -81,6 +83,8 @@ def build(board, text):
             entry["mediaSource"] = scene.mediaSource
         if scene.productionMode:
             entry["productionMode"] = scene.productionMode
+        if scene.direction:
+            entry["direction"] = scene.direction.model_dump(exclude_none=True)
         if scene.stockLicense:
             entry["stockLicense"] = scene.stockLicense
         if scene.narration.strip():

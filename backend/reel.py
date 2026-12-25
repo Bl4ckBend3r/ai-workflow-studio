@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend import acceleration, artifacts, blender_adapter, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, scene_art, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend import resource_manager as resources
+from backend import director
 from backend.processes import Cancelled, check_cancelled, run_command
 
 SECONDS = Annotated[float, Field(ge=0, le=600, allow_inf_nan=False)]
@@ -322,12 +323,14 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                         layers=sorted(final_layers,key=lambda layer: bool(layer.get("graphic"))))
         if (settings.smartCaptions and captions) or (scene.qualityFixes and scene.qualityFixes.captionFit):
             compiled["qcCaptionFit"] = True
-        if scene.visual is not None or settings.editorial or scene.productionMode:
+        if scene.visual is not None or settings.editorial or scene.productionMode or scene.direction:
             options = scene.visual or visual_engine.Options()
             mode = visual_engine.production_mode(dict(scene.model_dump(exclude_none=True),index=i),
                 next((layer["role"] for layer in final_layers if layer["role"] in {"image","video"}),None)
                 if scene.mediaSource else None)
-            if settings.editorial or mode:
+            if scene.direction and all(s.reference for s in scene.direction.shots):
+                mode = "hybrid"
+            if settings.editorial or mode or scene.direction:
                 options = visual_engine.direct(options,scene.narration,scene.visualPrompt,i,mode)
             if mode and mode!="hybrid":
                 if mode=="documentary" and not any(x["role"]=="video" for x in final_layers):
@@ -344,6 +347,9 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 if scene.stockLicense:
                     compiled["stockLicense"] = scene.stockLicense
             visual = visual_engine.resolve(options,scene.text,scene.visualPrompt)
+            if scene.direction:
+                compiled["subject"] = visual_engine.subject(scene.narration+" "+scene.visualPrompt)
+                compiled["story"] = scene.narration or scene.text
             transition = visual.pop("transition")
             compiled.update(visual=visual,camera=visual["camera"],
                             transition=transition if options.transition or settings.transition=="preset" else settings.transition)
@@ -381,6 +387,8 @@ def scene_key(scene, settings, versions, known):
                   captions=[] if settings.editorial else scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
                   size=dimensions(settings), fps=settings.fps,
                   tools={name: version for name,version in versions.items() if name not in {"remotion","blender"}})
+    if scene.get("direction"):
+        config.update(direction=scene["direction"],subject=scene.get("subject"))
     if scene.get("renderMode") == "ffmpeg":
         config["renderer"] = "ffmpeg"
         config["tools"].pop("hyperframes", None)
@@ -514,17 +522,20 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
             candidates.append((renderer, hyperframes_scene))
         elif renderer != "ffmpeg":
             failures.append("HyperFrames lub Chrome jest niedostępny")
-        if renderer == "hyperframes-2" and tools.get("hyperframes"):
+        if renderer == "hyperframes-2" and tools.get("hyperframes") and not scene.get("direction"):
             classic = {key: value for key, value in visual.items()
                        if key not in {"renderer", "safeZones", "motion", "counter", "treatment"}}
             candidates.append(("classic", dict(scene, visual=classic)))
-        candidates.append(("ffmpeg", dict(scene, renderMode="ffmpeg")))
+        if not scene.get("direction") or scene["layers"]:
+            candidates.append(("ffmpeg", dict(scene, renderMode="ffmpeg")))
+        if not candidates:
+            raise ValueError("Brak dostępnego silnika kompozycji ujęcia.")
         for renderer, candidate in candidates:
             try:
                 target, cached = cached_scene(cachedir, candidate, settings, tools, versions, env, known)
                 break
             except SceneRenderError as exc:
-                if renderer == "ffmpeg":
+                if renderer == candidates[-1][0]:
                     raise
                 failures.append(str(exc))
         if failures:
@@ -559,7 +570,7 @@ def verify_video(path, ffprobe, settings, duration, audio):
     return result
 
 
-def assemble(folder, clips, scenes, settings, audio, ffmpeg):
+def assemble(folder, clips, scenes, settings, audio, ffmpeg, caption_scenes=None):
     transition = settings.transition
     if transition == "preset":
         transition = reel_visual.PRESETS[settings.preset].transition
@@ -596,7 +607,7 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
         video_map = ["-map",f"[{current}]"]
         default_encoder = "libx264"
         audio_index = len(clips)
-    if settings.editorial and reel_audio.write_ass(scenes,folder/"captions.ass",dimensions(settings)):
+    if settings.editorial and reel_audio.write_ass(caption_scenes or scenes,folder/"captions.ass",dimensions(settings)):
         if video_filter:
             video_filter[-1] += f";[{current}]ass=captions.ass[captioned]"
             video_map = ["-map","[captioned]"]
@@ -678,24 +689,44 @@ def render(settings, received, root, folder, *, selected=None):
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
     compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
+    shots = compiled
+    if any(scene.direction for scene in scenes):
+        settings = settings.model_copy(update={"editorial":True})
+        references = {}
+        for scene in scenes:
+            for shot in scene.direction.shots if scene.direction else ():
+                for name in (shot.reference,shot.foreground):
+                    if not name or name in references:
+                        continue
+                    matches = [item for _,item in received if item["node"]==name and item["type"] in ("image","video")]
+                    if len(matches)!=1:
+                        raise ValueError(f"Ujęcie wymaga jednego obrazu lub filmu z bloku {name}.")
+                    item = matches[0]
+                    path = local_asset(root,item)
+                    layer = dict(role=item["type"],path=path,node=name,offset=0,gain=1,fadeIn=0,fadeOut=0)
+                    if item["type"]=="video":
+                        layer["length"] = length_of(media.probe(path,path.suffix[1:]),"video")
+                    references[name] = layer
+        shots = director.expand(compiled,scenes,settings.fps,references)
+        versions["director"] = fingerprint(Path(director.__file__),{})
     if any(scene.get("productionMode") for scene in compiled):
         versions["art"] = fingerprint(Path(scene_art.__file__),{})
     if any(scene.get("visual",{}).get("composition") for scene in compiled):
         from backend import scene_composition
         versions["composition"] = fingerprint(Path(scene_composition.__file__),{})
-    if any(scene.get("visual",{}).get("renderer")=="blender" for scene in compiled):
+    if any(scene.get("visual",{}).get("renderer")=="blender" for scene in shots):
         tools["blender"] = resolve_tool("blender")
         if tools["blender"]:
             versions["blender"] = dict(binary=Path(tools["blender"]).stat().st_mtime_ns,
                 templates=[fingerprint(path,{}) for path in (Path(blender_adapter.__file__),blender_adapter.SCRIPT)])
-    if any(scene.get("visual",{}).get("renderer")=="remotion" for scene in compiled):
+    if any(scene.get("visual",{}).get("renderer")=="remotion" for scene in shots):
         runtime = tools["remotion"] = remotion_adapter.detect(resolve_tool("node"), chrome)
         if not runtime["missing"]:
             versions["remotion"] = dict(packages=runtime["versions"], templates=[
                 fingerprint(path,{}) for path in (Path(remotion_adapter.__file__),
                     remotion_adapter.SOURCE/"scene.jsx",remotion_adapter.SOURCE/"render.cjs")],
                 chrome=Path(chrome).stat().st_mtime_ns, node=Path(runtime["node"]).stat().st_mtime_ns)
-    if chrome and tools["hyperframes"] and any(not scene.visual or scene.visual.renderer != "ffmpeg" for scene in scenes):
+    if chrome and tools["hyperframes"] and any(scene.get("visual",{}).get("renderer")!="ffmpeg" for scene in shots):
         env = dict(tool_environment("node","ffmpeg","ffprobe"), HYPERFRAMES_BROWSER_PATH=chrome,
                    HYPERFRAMES_NO_TELEMETRY="1", HYPERFRAMES_CHROME_SANDBOX="1")
         try:
@@ -710,11 +741,11 @@ def render(settings, received, root, folder, *, selected=None):
         tools["hyperframes"] = None
     for name in ("ffmpeg","ffprobe"):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
-    clips, hits = render_scenes(folder,root/"cache"/"reel-v3",compiled,settings,tools,versions,env)
+    clips, hits = render_scenes(folder,root/"cache"/"reel-v3",shots,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking,normalize=settings.editorial)
     if settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
         reel_audio.align_speech(compiled,audio)
-    encoding = assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
+    encoding = assemble(folder,clips,shots,settings,audio,tools["ffmpeg"],compiled)
     duration = sum(s["duration"] for s in compiled)
     try:
         info = verify_video(folder/"video.mp4",tools["ffprobe"],settings,duration,audio is not None)
@@ -730,6 +761,8 @@ def render(settings, received, root, folder, *, selected=None):
     info.update(**encoding,cacheHits=hits,scenes=len(compiled),quality="preview" if settings.resolution==360 else "final")
     clips, start = [], 0
     for scene in compiled:
+        group = [s for s in shots if s.get("parent",s["id"])==scene["id"]]
+        scene["renderer"] = group[0]["renderer"]
         end = start+scene["duration"]
         layers = [{k:v for k,v in x.items() if k not in ("path","length")} for x in scene["layers"]]
         clip = dict(scene=scene["id"],start=start,end=end,duration=scene["duration"],layers=layers,
@@ -743,21 +776,28 @@ def render(settings, received, root, folder, *, selected=None):
                 clip[field] = scene[field]
         if scene.get("visual"):
             clip.update(visual=scene["visual"],transition=scene["transition"])
+        if group[0].get("direction"):
+            clip["shots"] = [dict(s["direction"],frames=s["frames"],renderer=s["renderer"],
+                                  transition=s["transition"],sources=[l.get("node") for l in s["layers"]])
+                             for s in group]
         clips.append(clip)
         start = end
     chart = dict(version=1, duration=start, tracks=[dict(type="scenes",clips=clips)])
-    info["sceneRenderers"] = [clip["renderer"] for clip in clips]
-    info["rendererFallbacks"] = sum("renderFallback" in clip for clip in clips)
+    info["sceneRenderers"] = [s["renderer"] for s in shots]
+    if shots is not compiled:
+        info["shots"] = len(shots)
+    info["rendererFallbacks"] = sum("renderFallback" in s for s in shots)
     chart_path = folder/"reel-timeline.json"
     chart_path.write_text(json.dumps(chart,ensure_ascii=False,indent=2),encoding="utf-8")
     quality_path = folder/"quality-report.json"
     quality_path.write_text(json.dumps(info["qualityReport"],ensure_ascii=False,indent=2),encoding="utf-8")
     outputs = [(chart_path,"timeline",None),(quality_path,"json",None)]
     width, height = dimensions(settings)
-    for scene, clip in zip(compiled, clips):
+    for scene in shots:
+        clip = scene
         if scene.get("visual", {}).get("renderer") in {"hyperframes-2", "remotion", "blender","ffmpeg"} or clip["renderer"] == "ffmpeg":
             outputs.append((folder/f"clip-{scene['scene']:02}.mp4", "video",
-                            {"scenePreview": True, "scene": scene["id"], "duration": scene["duration"],
+                            {"scenePreview": True, "scene": scene["id"], "shot":scene.get("shot"), "duration": scene["duration"],
                              "renderer": clip["renderer"], "width": width, "height": height}))
     srt = folder/"captions.srt"
     if reel_audio.write_srt(compiled,srt):

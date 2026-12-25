@@ -112,6 +112,25 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
             variation = previous.get(sid, entry).get("variation", 0)
             source = entry.get("mediaSource")
             mode = visual_engine.production_mode(entry)
+            shots = entry.get("direction",{}).get("shots",[])
+            for shot in shots:
+                for name in (shot.get("reference"),shot.get("foreground")):
+                    if not name:
+                        continue
+                    matches = [item for (block,_),item in available.items() if block==name]
+                    if len(matches)!=1:
+                        raise ValueError(f"Podłącz jeden obraz lub klip z bloku {name}")
+                    item = matches[0]
+                    bound[(name,item["id"])] = item
+            if shots and all(s.get("reference") for s in shots):
+                notify(entry,"preserved")
+                continue
+            if shots and mode in {"2d","whiteboard","motion","3d"} and not source:
+                visual = entry.get("visual",{})
+                story = entry.get("narration","")+" "+entry.get("visualPrompt","")
+                if not (visual.get("bars") or visual.get("composition",{}).get("process") not in {None,"auto"}
+                        or visual_engine.process_for(story) or (mode=="3d" and visual_engine.subject(story))):
+                    mode = entry["productionMode"] = "hybrid"
             if not source and mode in {"2d","whiteboard","motion","3d"}:
                 if mode=="3d" and not (entry.get("visual",{}).get("bars") or
                          entry.get("visual",{}).get("composition",{}).get("process") not in {None,"auto","data"} or

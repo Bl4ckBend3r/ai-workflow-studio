@@ -117,13 +117,13 @@ function Wizard({load,tools,active}){
  const [local,setLocal]=useState({endpoint:'http://127.0.0.1:8080/v1',model:'bielik',contextLength:4096,maxTokens:1500,releaseComfy:true,managed:true})
  const [models,setModels]=useState(['bielik'])
  const shot=(index,changes)=>set(old=>({...old,shots:{...old.shots,[index]:{...old.shots[index],...changes}}}))
- async function importShot(index,file){
+ async function importShot(index,file,key='file'){
   if(!file)return
   setPlanning(true);setError('')
   try{
    const item=await api('/api/media',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file})
    if(!['image','video'].includes(item.type))throw Error('Wybierz obraz lub nagranie.')
-   shot(index,{file:item})
+   shot(index,{[key]:item})
   }catch(error){setError(error.message)}finally{setPlanning(false)}
  }
  const missingFootage=Array.from({length:Math.min(12,data.scenes)},(_,i)=>i).some(i=>
@@ -211,6 +211,10 @@ function Wizard({load,tools,active}){
  <label>Tryb produkcji<select value={data.productionMode} onChange={e=>set({...data,productionMode:e.target.value})}>
   {Object.entries(productionModes).map(([v,label])=><option key={v} value={v}>{label}</option>)}
  </select></label>
+ <label>Reżyseria<select value={data.director===false?'legacy':data.profile||'natural'} onChange={e=>set({...data,director:e.target.value!=='legacy',profile:e.target.value})}>
+  <option value="natural">Naturalna</option><option value="warm">Ciepła</option><option value="cool">Chłodna</option>
+  <option value="noir">Noir</option><option value="legacy">Dotychczasowe sceny</option>
+ </select></label>
  <details open={missingFootage}><summary>Tryby scen i własne materiały</summary>
   {Array.from({length:Math.min(12,data.scenes)},(_,i)=><div key={i}>
    <label>Scena {i+1}<select value={data.shots[i]?.mode||''} onChange={e=>shot(i,{mode:e.target.value})}>
@@ -218,6 +222,9 @@ function Wizard({load,tools,active}){
    </select></label>
    <label>Własny lub licencjonowany plik<input type="file" accept=".mp4,.mov,.webm,.png,.jpg,.jpeg,.webp"
     onChange={e=>importShot(i,e.target.files[0])}/></label>
+   {data.director!==false&&<label>Drugie ujęcie · obraz lub film<input type="file" accept=".mp4,.mov,.webm,.png,.jpg,.jpeg,.webp"
+    onChange={e=>importShot(i,e.target.files[0],'detail')}/></label>}
+   {data.shots[i]?.detail&&<button type="button" className="secondary" onClick={()=>shot(i,{detail:null})}>Usuń · {data.shots[i].detail.name}</button>}
    {data.shots[i]?.file&&<><label>Źródło i licencja<input maxLength={300} value={data.shots[i].license||''}
     onChange={e=>shot(i,{license:e.target.value})}/></label>
     <button type="button" className="secondary" onClick={()=>shot(i,{file:null,license:''})}>Usuń · {data.shots[i].file.name}</button></>}
@@ -518,7 +525,8 @@ function App(){
     })
    }else{
     const placements=(settings.placements||[]).filter(layer=>layer.scene===index).map(layer=>({...layer,scene:1}))
-    const ids=new Set([scene.mediaSource,...placements.filter(layer=>!layer.muted).map(layer=>layer.source)].filter(Boolean))
+    const ids=new Set([scene.mediaSource,...(scene.direction?.shots||[]).flatMap(s=>[s.reference,s.foreground]),
+      ...placements.filter(layer=>!layer.muted).map(layer=>layer.source)].filter(Boolean))
     const mediaNodes=reelSources.filter(node=>ids.has(node.id)&&node.data.kind==='media'&&node.data.asset)
     if(mediaNodes.length!==ids.size)throw Error('Najpierw wykonaj workflow, aby przygotować źródła tej sceny.')
     const board={...reelBoardNode,data:{kind:'storyboard',board:[scene]}}

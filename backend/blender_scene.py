@@ -179,6 +179,16 @@ def build(data):
         camera.location = (math.sin(angle)*12,-math.cos(angle)*12,2.4)
         camera.rotation_euler = (-camera.location).to_track_quat("-Z","Y").to_euler()
         camera.data.ortho_scale = 8*(1-.15*phase if opts["camera"]=="push" else 1)
+        if data.get("direction"):
+            direction = data["direction"]
+            key = direction["keys"][phase]
+            angle = (phase-.5)*.8 if direction["move"]=="orbit" else 0
+            altitude = 15 if direction["size"]=="aerial" else 2.4
+            camera.location = (math.sin(angle)*12,-math.cos(angle)*12,altitude)
+            camera.rotation_euler = (-camera.location).to_track_quat("-Z","Y").to_euler()
+            camera.data.ortho_scale = 8/key["scale"]
+            camera.location.x -= width*key["x"]/100
+            camera.location.z += height*key["y"]/100
         camera.keyframe_insert(data_path="location",frame=frame)
         camera.keyframe_insert(data_path="rotation_euler",frame=frame)
         camera.data.keyframe_insert(data_path="ortho_scale",frame=frame)
