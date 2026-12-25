@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react'
 
-export default function VoiceFields({language,value,change}) {
+export default function VoiceFields({language,value,change,explicit=false}) {
   const [available,setAvailable]=useState({})
   const [sample,setSample]=useState('')
   const [error,setError]=useState('')
@@ -28,9 +28,9 @@ export default function VoiceFields({language,value,change}) {
   }
   return <details><summary>Lektor · {label}</summary>
     <label>Głos<select value={value.provider} onChange={e=>update('provider',e.target.value)}>
-      <option value="auto">Automatycznie</option>
+      {!explicit&&<option value="auto">Automatycznie</option>}
       <option value="piper" disabled={!neural}>Piper · CPU{neural?'':' · niedostępny'}</option>
-      <option value="mms" disabled={!available.mms||language!=='pl-PL'}>MMS Polish · CUDA / CPU · niekomercyjny</option>
+      <option value="mms" disabled={!available.mms||language!=='pl-PL'}>MMS Polish · CUDA / CPU · niekomercyjny{available.mms?'':' · niedostępny'}</option>
       <option value="windows" disabled={!available.windows}>Głos Windows</option>
       <option value="local">Lokalny neuronowy TTS · API zgodne z OpenAI</option>
     </select></label>

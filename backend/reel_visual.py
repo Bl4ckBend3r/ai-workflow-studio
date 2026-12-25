@@ -106,6 +106,9 @@ def visual_overlay(visual, overlay, engine2=False):
 def composition(scene, width, height, preset, subtitles, *, preview=False, react=False):
     from backend import scene_art
     art_css, art_markup, art_script = scene_art.compose(scene)
+    if scene.get("illustration"):
+        from backend import illustration
+        art_css, art_markup, art_script = illustration.compose(scene)
     shot_script = ""
     if scene.get("direction"):
         from backend import director
@@ -181,7 +184,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
     treatment = ""
     if engine2:
         layout += " hf2 " + ("hf2-wide" if width > height else "hf2-square" if width == height else "hf2-portrait")
-        if visual["bars"] or visual["overlay"] == "bars":
+        if not scene.get("illustration") and (visual["bars"] or visual["overlay"] == "bars"):
             layout += " hf2-chart"
             if visual["overlay"] != "bars":
                 overlay += visual_overlay(visual, "bars", engine2)

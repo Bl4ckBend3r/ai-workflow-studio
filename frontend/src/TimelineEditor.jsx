@@ -55,7 +55,8 @@ export default function TimelineEditor({settings,board,sources,onChange,renderIn
   }
   const fps = settings.fps || 30
   const frame = 1/fps
-  const sceneTime = item=>Math.ceil((Number(item.duration)||.5)*fps-1e-8)/fps
+  const sceneTime = item=>item.illustration ? Math.round(item.duration*fps)/fps :
+    Math.ceil((Number(item.duration)||.5)*fps-1e-8)/fps
   const duration = scene ? sceneTime(scene) : 0
   const sceneStart = board.slice(0,sceneNumber-1).reduce((sum,item)=>sum+sceneTime(item),0)
   const width = Math.min(16000,Math.max(580,duration*100)*zoom)

@@ -6,6 +6,7 @@ from http.client import HTTPException as HTTPClientError
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 from backend import resource_manager as resources
+from backend import animation
 import hashlib
 import html
 import json
@@ -36,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("STUDIO_DATA_DIR", ROOT / "studio-data")).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "studio.sqlite"
-KINDS = {"reel","media","storyboard","scene_generator","file","image","text_to_image","image_to_video","text_to_video","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
+KINDS = {"voice","reel","media","storyboard","scene_generator","file","image","text_to_image","image_to_video","text_to_video","audio","edit","condition","export","transcribe","brief", "agent", "approval", "video", "output"}
 PROVIDERS = {"manual", "claude", "codex"}
 TOOLS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://developers.openai.com/codex/cli", "ffmpeg": "https://ffmpeg.org/download.html", "ffprobe": "https://ffmpeg.org/download.html", "node": "https://nodejs.org/en/download", "uv": "https://docs.astral.sh/uv/getting-started/installation/", "comfy": "https://www.comfy.org/download"}
 TOOLS["hyperframes"]="https://github.com/heygen-com/hyperframes"
@@ -126,6 +127,10 @@ def validate(w: Workflow) -> list[str]:
                 raise ValueError("Niepoprawny czas lub format planszy FFmpeg")
         if data["kind"]=="storyboard" and data.get("board"):
             storyboard.scenes_of(data["board"])
+        if data["kind"]=="storyboard" and "studio" in data:
+            animation.Studio.model_validate(data["studio"])
+        if data["kind"]=="voice":
+            animation.Voice.model_validate(data.get("voice",{}))
         if data["kind"]=="reel":
             reel.Settings.model_validate(data.get("reel", {}))
         if data["kind"] in {"text_to_image","scene_generator"}:
@@ -173,6 +178,17 @@ def validate(w: Workflow) -> list[str]:
     incoming = ports.check(order, w.edges, blocks)
     for n in w.nodes:
         inputs=[t for _, _, t in incoming[n["id"]]]
+        if n["data"]["kind"]=="voice" and inputs!=["json"]:
+            raise ValueError("Połącz scenariusz JSON z lektorem.")
+        if n["data"]["kind"]=="reel" and n["data"].get("reel",{}).get("animation2d"):
+            tracks = incoming[n["id"]]
+            gates = [s for s,_,t in tracks if t=="audio" and blocks[s]["kind"]=="approval"]
+            visuals = [s for s,_,t in tracks if t=="timeline" and blocks[s].get("illustrate")]
+            if (len(gates)!=1 or len(visuals)!=1 or len(tracks)!=2 or
+                    incoming[visuals[0]]!=[(gates[0],"any","json")] or
+                    len({s for s,_,_ in incoming[gates[0]]})!=1 or
+                    blocks[incoming[gates[0]][0][0]]["kind"]!="voice"):
+                raise ValueError("Animacja 2D wymaga odsłuchu i akceptacji lektora przed montażem.")
         if n["data"]["kind"]=="reel" and not set(inputs).intersection({"timeline","json"}):
             raise ValueError("Połącz oś czasu storyboardu z Produkcją rolki")
         if n["data"]["kind"]=="scene_generator" and inputs.count("json") != 1:
@@ -624,6 +640,9 @@ def visual_preview(scene: storyboard.Scene, format: Literal["9:16","16:9","1:1"]
     duration = scene.duration
     details = dict(duration=duration,camera=visual["camera"],visual=visual,captions=[],
                    layers=[dict(role="text",text=scene.text,start=0,end=duration)])
+    if scene.illustration:
+        details.update(illustration=scene.illustration.model_dump(),variation=scene.variation,layers=[],
+                       story=scene.narration or scene.text)
     if mode and mode!="hybrid":
         details.update(productionMode=mode,subject=visual_engine.subject(scene.narration+" "+scene.visualPrompt),
                        story=scene.narration or scene.text,layers=[])
@@ -825,6 +844,24 @@ def write_storyboard(folder, scenes, timeline):
         (folder/name).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
 
 
+def studio_plan(config,topic):
+    request = SmartReelRequest(provider="local",local=config.local,brief=topic,scenes=4,
+                               duration=config.duration,style=config.style,automatic=True)
+    return [s.model_dump() for s in plan_smart_reel(request).scenes]
+
+
+def voice_step(folder,received,data):
+    sources = [item for _,item in received if item["filename"]=="storyboard.json"]
+    if len(sources)!=1:
+        raise ValueError("Wymagany jeden scenariusz.")
+    folder.mkdir(parents=True,exist_ok=True)
+    board = reel.read_json(reel.local_asset(DATA,sources[0]))
+    timed, files = animation.recordings(DATA,folder,board,animation.Voice.model_validate(data.get("voice",{})))
+    (folder/"storyboard.json").write_text(json.dumps(timed,ensure_ascii=False),encoding="utf-8")
+    return dict(filename="storyboard.json",text="\n".join(s["narration"] for s in timed["scenes"]),
+                note=f"Odsłuch · {timed['duration']:g} s z pauzami"),files
+
+
 def video_text_settings(run, nid, data, received):
     settings = image_video.TextSettings.model_validate(data.get("textVideo",{}))
     boards = [item for port, item in received if port=="json"]
@@ -920,7 +957,18 @@ def advance(run_id: str):
                     checkpoint(run)
                 continue
             if kind == "storyboard":
-                scenes, timeline = storyboard.build(data.get("board"), previous)
+                board = data.get("board")
+                if "studio" in data and run["mode"]=="execute":
+                    scenes, timeline = animation.script(animation.Studio.model_validate(data["studio"]),
+                                                        board,previous,studio_plan)
+                elif data.get("illustrate") and run["mode"]=="execute":
+                    source = [item for _,item in received if item["filename"]=="storyboard.json"]
+                    if len(source)!=1:
+                        raise ValueError("Brak zatwierdzonego scenariusza.")
+                    original = reel.read_json(reel.local_asset(DATA,source[0]))
+                    scenes, timeline = storyboard.build(animation.approved(board,original["scenes"]),"")
+                else:
+                    scenes, timeline = storyboard.build(board, previous)
                 result = dict(text="\n".join(x["text"] for x in scenes["scenes"]),
                               note=f"{len(scenes['scenes'])} scen · {scenes['duration']:g} s · podział bez modelu AI",
                               metadata=dict(scenes=len(scenes["scenes"]),duration=scenes["duration"]))
@@ -934,6 +982,8 @@ def advance(run_id: str):
                     extra.append((folder/"timeline.json","timeline",result["metadata"]))
             elif run["mode"] == "preview":
                 result = {"text": data.get("text", "") or previous, "note": f"Symulacja bloku {kind} bez uruchamiania narzędzi."}
+            elif kind == "voice":
+                result,extra = voice_step(DATA/"runs"/run_id/nid,received,data)
             elif kind == "scene_generator":
                 result, extra, forwarded = generate_scenes(run,nid,data,received)
             elif kind in ("brief","file"): result = {"text":data.get("text", "")}
@@ -1370,6 +1420,11 @@ def safe_config(w):
               "data":{**{k:v for k,v in n["data"].items() if k in keys and isinstance(v,(str,int,bool))},
                       **({"board":[scene.model_dump(exclude_defaults=True) for scene in storyboard.scenes_of(n["data"]["board"])]}
                          if n["data"]["kind"]=="storyboard" and n["data"].get("board") else {}),
+                      **({"studio":animation.Studio.model_validate(n["data"]["studio"]).model_dump()}
+                         if n["data"]["kind"]=="storyboard" and "studio" in n["data"] else {}),
+                      **({"illustrate":True} if n["data"]["kind"]=="storyboard" and n["data"].get("illustrate") else {}),
+                      **({"voice":animation.Voice.model_validate(n["data"].get("voice",{})).model_dump()}
+                         if n["data"]["kind"]=="voice" else {}),
                       **({"reel":reel.Settings.model_validate(n["data"].get("reel",{})).model_dump()}
                          if n["data"]["kind"]=="reel" else {}),
                       **({"comfy":comfyui.Settings.model_validate(n["data"].get("comfy",{})).model_dump()}

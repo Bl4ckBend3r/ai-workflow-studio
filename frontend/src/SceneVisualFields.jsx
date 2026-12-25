@@ -71,7 +71,7 @@ export default function SceneVisualFields({scene, api, change}) {
   const visual = scene.visual
   const bars = visual?.bars || []
   const label = visual ? catalog.templates[visual.template]?.label || 'Automatycznie' : 'Z rolki'
-  const version = JSON.stringify([visual,scene.text,scene.narration,scene.productionMode,scene.visualPrompt,scene.duration,format])
+  const version = JSON.stringify([visual,scene.text,scene.narration,scene.productionMode,scene.visualPrompt,scene.duration,format,scene.illustration,scene.variation])
   const edit = (field,value) => change({...visual,[field]:value})
   const updateBar = (index,field,value) => edit('bars',bars.map((bar,i) => i===index ? {...bar,[field]:value} : bar))
   const updateMotion = (layer,value) => {
@@ -86,7 +86,8 @@ export default function SceneVisualFields({scene, api, change}) {
     setError(''); setLoading(true)
     try {
       const request = {text:scene.text?.trim() || 'Przykładowa scena',duration:Number(scene.duration) || 3,
-        visualPrompt:scene.visualPrompt || '',narration:scene.narration||'',productionMode:scene.productionMode,visual}
+        visualPrompt:scene.visualPrompt || '',narration:scene.narration||'',productionMode:scene.productionMode,visual,
+        illustration:scene.illustration,variation:scene.variation}
       const result = await api('/api/reel/visual-preview?format='+encodeURIComponent(format),
         {method:'POST',body:JSON.stringify(request)})
       setPreview({...result,version})
@@ -118,7 +119,8 @@ export default function SceneVisualFields({scene, api, change}) {
             onChange={e=>edit('composition',{...visual.composition,[key]:e.target.checked})}/> {title}</label>)}
       </>}
       <label>Renderer sceny<select value={visual.renderer || 'classic'} onChange={event=>edit('renderer',event.target.value)}>
-        {Object.entries(renderers).map(([key,title])=><option key={key} value={key}>{title}</option>)}
+        {Object.entries(renderers).filter(([key])=>!scene.illustration||['hyperframes-2','remotion'].includes(key))
+          .map(([key,title])=><option key={key} value={key}>{title}</option>)}
       </select></label>
       {visual.renderer==='blender'&&<div className="two">
         {blenderOptions.map(([key,title,choices])=><label key={key}>{title}

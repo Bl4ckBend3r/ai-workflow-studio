@@ -2,6 +2,7 @@ import React, {useState} from 'react'
 import SceneVisualFields from './SceneVisualFields'
 import QualityReport from './QualityReport'
 import {productionModes} from './smartReel.mjs'
+import {IllustrationFields} from './AnimationFields.jsx'
 
 const controls = {
   size:['Plan',{wide:'Szeroki',medium:'Średni',close:'Zbliżenie',macro:'Makro',aerial:'Z lotu ptaka'}],
@@ -98,11 +99,12 @@ export default function SceneEditor({scene,sources,change,add,history,undo,redo,
           <option value={scene.mediaSource}>{scene.mediaSource}</option>}
         {media.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
       </select></label>
-      <Shots direction={scene.direction} edit={edit} media={media}/>
-      <label>Tekst narracji<textarea rows="2" maxLength="500" placeholder="Z tytułu sceny"
+      {scene.illustration?<IllustrationFields value={scene.illustration} change={v=>edit('illustration',v)}/>:
+        <Shots direction={scene.direction} edit={edit} media={media}/>}
+      <label>Tekst narracji<textarea rows="2" maxLength="500" placeholder="Z tytułu sceny" readOnly={!!scene.illustration}
         value={scene.narration || ''} onChange={event=>edit('narration',event.target.value)}/></label>
       <div className="timeline-toolbar">
-        <button type="button" className="secondary" onClick={()=>add('voice')}>Dodaj plik narracji</button>
+        {!scene.illustration&&<button type="button" className="secondary" onClick={()=>add('voice')}>Dodaj plik narracji</button>}
         <button type="button" className="secondary" onClick={()=>add('caption')}>Dodaj napis</button>
       </div>
       <SceneVisualFields scene={scene} api={actions.api} change={visual=>edit('visual',visual)}/>

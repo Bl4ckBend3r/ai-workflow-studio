@@ -112,7 +112,7 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
     </>
   }
   return <fieldset className="film reel-fields" disabled={disabled}>
-    <Select label="Szablon rolki" options={presets} value={value.preset || 'cinematic'} onChange={v => update('preset', v)}/>
+    {!value.animation2d&&<Select label="Szablon rolki" options={presets} value={value.preset || 'cinematic'} onChange={v => update('preset', v)}/>}
     <div className="two">
       <Select label="Proporcje" options={{'9:16':'9:16','16:9':'16:9','1:1':'1:1'}}
         value={value.format || '9:16'} onChange={v => update('format', v)}/>
@@ -124,11 +124,11 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
         value={value.transition || 'preset'} onChange={v => update('transition', v)}/>
       <Select label="Ruch kamery" options={{preset:'Z szablonu',static:'Statyczny',pan:'Panoramowanie',zoom:'Zoom','ken-burns':'Ken Burns'}}
         value={value.camera || 'preset'} onChange={v => update('camera', v)}/>
-      <Select label="Klatki/s" options={{24:'24',25:'25',30:'30',60:'60'}} value={value.fps || 30}
+      {!value.animation2d&&<><Select label="Klatki/s" options={{24:'24',25:'25',30:'30',60:'60'}} value={value.fps || 30}
         onChange={v => update('fps', +v)}/>
       <Select label="Lektor" options={{none:'Bez lektora','pl-PL':'Polski','en-US':'Angielski'}}
         value={value.voice || 'none'} onChange={v => change({...value,voice:v,
-          speech:{...value.speech,provider:'auto'}})}/>
+          speech:{...value.speech,provider:'auto'}})}/></>}
       <NumberField label="Głośność lektora (×)" value={value.voiceGain ?? 1} max={3} onChange={v => update('voiceGain', v)}/>
     </div>
     {value.voice&&value.voice!=='none'&&<VoiceFields language={value.voice}

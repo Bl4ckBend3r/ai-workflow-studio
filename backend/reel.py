@@ -80,6 +80,7 @@ class Settings(BaseModel):
     fitSpeech: bool = False
     showTitles: bool = True
     editorial: bool = False
+    animation2d: bool = False
     naturalSpeech: bool = False
     speech: narration.Voice = Field(default_factory=narration.Voice)
     captionStyle: SubtitleStyle = Field(default_factory=SubtitleStyle)
@@ -262,7 +263,11 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 voice_end = layer["start"] + layer["length"] - layer["offset"]
                 if settings.syncNarration:
                     duration = max(duration, voice_end)
-        frames = math.ceil(duration * settings.fps - 1e-8)
+        # Storyboard stores milliseconds, while the voice step allocates whole frames.
+        frames = round(duration*settings.fps) if settings.animation2d else math.ceil(duration*settings.fps - 1e-8)
+        if settings.animation2d:
+            frames = max([frames]+[math.ceil((l["start"]+l["length"]-l["offset"])*settings.fps)
+                                   for l in layers if l["role"]=="voice"])
         duration = frames / settings.fps
         if duration > 90:
             raise ValueError(f"Scena {i}: narracja może wydłużyć scenę najwyżej do 90 s")
@@ -353,6 +358,12 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             transition = visual.pop("transition")
             compiled.update(visual=visual,camera=visual["camera"],
                             transition=transition if options.transition or settings.transition=="preset" else settings.transition)
+        if scene.illustration:
+            compiled["illustration"] = scene.illustration.model_dump()
+            compiled["story"] = scene.narration or scene.text
+            compiled["variation"] = scene.variation
+            compiled["visual"]["overlay"] = "none"
+            compiled["layers"] = [layer for layer in final_layers if layer["role"]!="text"]
         if compiled.get("transition")=="match" and output:
             previous = output[-1]
             for shot in (previous,compiled):
@@ -389,6 +400,9 @@ def scene_key(scene, settings, versions, known):
                   tools={name: version for name,version in versions.items() if name not in {"remotion","blender"}})
     if scene.get("direction"):
         config.update(direction=scene["direction"],subject=scene.get("subject"))
+    if scene.get("illustration"):
+        config.update(illustration=scene["illustration"],variation=scene["variation"],story=scene["story"],
+                      art=versions.get("illustration"))
     if scene.get("renderMode") == "ffmpeg":
         config["renderer"] = "ffmpeg"
         config["tools"].pop("hyperframes", None)
@@ -522,11 +536,11 @@ def render_scenes(folder, cachedir, scenes, settings, tools, versions, env):
             candidates.append((renderer, hyperframes_scene))
         elif renderer != "ffmpeg":
             failures.append("HyperFrames lub Chrome jest niedostępny")
-        if renderer == "hyperframes-2" and tools.get("hyperframes") and not scene.get("direction"):
+        if renderer == "hyperframes-2" and tools.get("hyperframes") and not scene.get("direction") and not scene.get("illustration"):
             classic = {key: value for key, value in visual.items()
                        if key not in {"renderer", "safeZones", "motion", "counter", "treatment"}}
             candidates.append(("classic", dict(scene, visual=classic)))
-        if not scene.get("direction") or scene["layers"]:
+        if not scene.get("illustration") and (not scene.get("direction") or scene["layers"]):
             candidates.append(("ffmpeg", dict(scene, renderMode="ffmpeg")))
         if not candidates:
             raise ValueError("Brak dostępnego silnika kompozycji ujęcia.")
@@ -580,7 +594,7 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg, caption_scenes=None
     # Packet concatenation assumes a shared time base. Remotion and HyperFrames
     # can deliver the same FPS with different clock units.
     mixed = len({scene.get("renderer") for scene in scenes})>1
-    if not mixed and all(mode=="cut" for mode in transitions):
+    if not settings.animation2d and not mixed and all(mode=="cut" for mode in transitions):
         (folder/"clips.txt").write_text("".join(f"file '{p.name}'\n" for p in clips), encoding="ascii")
         inputs = ["-f","concat","-safe","1","-i","clips.txt"]
         video_filter, video_map, audio_index = [], ["-map","0:v:0"], 1
@@ -589,7 +603,8 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg, caption_scenes=None
         inputs, filters, cumulative = [], [], 0
         for i, clip in enumerate(clips):
             inputs += ["-i",clip.name]
-            filters.append(f"[{i}:v:0]settb=AVTB,setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{i}]")
+            trim = f"trim=end_frame={scenes[i]['frames']}," if settings.animation2d else ""
+            filters.append(f"[{i}:v:0]{trim}settb=AVTB,setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{i}]")
         current = "v0"
         for i, (previous, following, mode) in enumerate(zip(scenes,scenes[1:],transitions),1):
             cumulative += previous["duration"]
@@ -660,6 +675,22 @@ def render(settings, received, root, folder, *, selected=None):
         raise ValueError("Podłącz tylko jedną oś czasu")
     board = read_json(boardpath)
     scenes = timeline(board, read_json(local_asset(root,clocks[0])) if clocks else None)
+    if settings.animation2d or any(s.illustration for s in scenes):
+        if not settings.animation2d or not all(s.illustration and s.visual and
+                s.visual.renderer in {"hyperframes-2","remotion"} and not s.direction for s in scenes):
+            raise ValueError("Animacja 2D wymaga ilustracji i silnika HyperFrames lub Remotion.")
+        if selected and (not 1<=selected[0]<=len(scenes) or not selected[1].illustration or
+                         selected[1].narration!=scenes[selected[0]-1].narration):
+            raise ValueError("Zmieniono narrację. Wykonaj ponowny odsłuch.")
+        placements = [p for p in settings.placements if p.role=="caption"]
+        for i,scene in enumerate(scenes,1):
+            takes = [item for _,item in received if item["type"]=="audio" and
+                     item.get("metadata",{}).get("sceneId")==scene.id]
+            if len(takes)!=1:
+                raise ValueError("Brak zatwierdzonego nagrania dla sceny "+scene.id)
+            placements.append(Placement(scene=i,role="voice",source=takes[0]["node"],filename=takes[0]["filename"]))
+        settings = settings.model_copy(update=dict(editorial=True,voice="none",showTitles=False,subtitles=True,
+                                                  placements=placements,smartCaptions=True,fps=24))
     if selected:
         index, edited = selected
         if not 1 <= index <= len(scenes):
@@ -689,6 +720,9 @@ def render(settings, received, root, folder, *, selected=None):
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
     compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
+    if settings.animation2d:
+        from backend import illustration
+        versions["illustration"] = fingerprint(Path(illustration.__file__),{})
     shots = compiled
     if any(scene.direction for scene in scenes):
         settings = settings.model_copy(update={"editorial":True})

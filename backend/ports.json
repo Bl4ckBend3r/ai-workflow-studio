@@ -21,6 +21,7 @@
     "image_to_video": {"in": ["image"], "out": ["video"]},
     "text_to_video": {"in": ["text", "json"], "out": ["video"]},
     "audio": {"in": ["text"], "out": ["audio", "text"]},
+    "voice": {"in": ["json"], "out": ["audio", "json"]},
     "video": {"in": ["text"], "out": ["video", "text"]},
     "reel": {"in": ["timeline", "json", "image", "video", "audio", "subtitles"], "out": ["video", "timeline"]},
     "edit": {"in": ["text", "video"], "out": ["text", "video"]},
