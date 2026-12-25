@@ -24,6 +24,43 @@ def workflow(settings, media_records=()):
 
 
 class ReelTests(unittest.TestCase):
+    def test_editorial_voice_and_captions(self):
+        import tempfile
+        from unittest.mock import patch
+        from backend import narration
+        from test_workflow import client
+        voice = narration.Voice(pronunciation={"AI":"ej aj"},speed=1.1,pause=.25)
+        self.assertEqual(voice.spoken("Ai, Aids i AI."),"ej aj, Aids i ej aj.")
+        with patch.object(narration,"piper_runtime",return_value=None):
+            self.assertEqual(narration.provider(voice,"pl-PL"),"windows")
+            with self.assertRaises(ValueError):
+                narration.provider(narration.Voice(provider="piper"),"pl-PL")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"voice.wav"
+            path.write_bytes(b"RIFF")
+            with patch.object(narration,"synthesize",return_value=[path]):
+                response = client.post("/api/reel/voice-preview",json=dict(
+                    language="pl-PL",text="Próba",speech=voice.model_dump()))
+                self.assertEqual(response.headers["content-type"],"audio/wav")
+            cue = dict(start=0,end=3,text="Liście zmieniają kolor na czerwony")
+            words = [dict(start=1.2,end=1.6,text="kolor")]
+            cues = reel_audio.aligned_cues(cue,words)
+            self.assertEqual(cues[1]["start"],1.2)
+            self.assertEqual(" ".join(c["text"] for c in cues),cue["text"])
+            path = Path(tmp)/"captions.ass"
+            self.assertTrue(reel_audio.write_ass([dict(duration=3,captions=cues)],path,(720,1280)))
+            self.assertIn("0:00:01.20",path.read_text(encoding="utf-8"))
+
+    def test_editorial_compositions_follow_subject(self):
+        from backend import visual_engine
+        options = visual_engine.Options(renderer="auto",transition="fade",template="parallax")
+        leaf = visual_engine.direct(options,"Chlorofil zanika","Forest",1)
+        self.assertEqual(leaf.blender.template,"leaf")
+        self.assertEqual(leaf.overlay,"none")
+        self.assertEqual(leaf.transition,"cut")
+        self.assertEqual(visual_engine.direct(options,"Zima","Close-up",2).renderer,"hyperframes-2")
+        self.assertIsNone(options.overlay)
+
     def test_sizes_and_settings(self):
         for short in (360,720,1080):
             for format_, width, height in (("9:16",short,short*16//9),("16:9",short*16//9,short),("1:1",short,short)):

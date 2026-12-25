@@ -2,9 +2,13 @@
 import json
 import math
 import re
+import tempfile
+from difflib import SequenceMatcher
 from pathlib import Path
 
-from backend.processes import run_command
+from backend import acceleration
+from backend.processes import Cancelled, run_command
+from backend.tool_resolver import resolve_tool
 
 CLOCK = re.compile(r"(\d{2}):([0-5]\d):([0-5]\d)[,.](\d{3})")
 TIMING = re.compile(r"(\S+)\s+-->\s+(\S+)(?:\s+.*)?")
@@ -92,7 +96,88 @@ def write_srt(scenes, target):
     return bool(lines)
 
 
-def mix_audio(folder, scenes, tool, ducking):
+def aligned_cues(cue, words):
+    """Keep the original spelling, using only observed speech boundaries."""
+    tokens = cue["text"].split()
+    def normalized(text):
+        return re.sub(r"[^\w]","",text.casefold())
+    matcher = SequenceMatcher(None,list(map(normalized,tokens)),[normalized(w["text"]) for w in words])
+    matched = {i+n:words[j+n] for i,j,count in matcher.get_matching_blocks() for n in range(count)}
+    if not matched:
+        return [cue]
+    split = min((i for i in matched if 1<i<len(tokens)-1),key=lambda i:abs(i-len(tokens)/2),default=None)
+    if len(tokens)<5 or split is None:
+        split = len(tokens)
+    cues = []
+    for left,right in ((0,split),(split,len(tokens))):
+        if left==right:
+            continue
+        start = cue["start"] if left==0 else matched[left]["start"]
+        end = cue["end"] if right==len(tokens) else matched[right]["start"]
+        if end-start<.28:
+            return [cue]
+        cues.append(dict(start=start,end=end,text=" ".join(tokens[left:right]),
+                         words=[dict(matched[i],text=tokens[i]) for i in range(left,right) if i in matched]))
+    return cues
+
+
+def align_speech(scenes, audio):
+    binary = resolve_tool("whisper")
+    model = Path.home()/".cache/whisper/base.pt"
+    if not binary or not model.is_file():
+        return
+    try:
+        with tempfile.TemporaryDirectory(dir=audio.parent) as tmp:
+            folder = Path(tmp)
+            acceleration.transcribe(binary,audio,model,folder,"auto")
+            words = parse_words(folder/(audio.stem+".json"))
+    except Cancelled:
+        raise
+    except (RuntimeError,ValueError,OSError,KeyError):
+        return
+    offset = 0
+    for scene in scenes:
+        for cue in scene["captions"]:
+            local = [dict(w,start=max(cue["start"],w["start"]-offset),end=min(cue["end"],w["end"]-offset))
+                     for w in words if cue["start"]<=w["start"]-offset<cue["end"]]
+            if local and len(scene["captions"])==1:
+                scene["captions"] = aligned_cues(cue,local)
+                break
+        offset += scene["duration"]
+
+
+def write_ass(scenes, target, size):
+    width,height = size
+    font = round(min(size)*.055)
+    lines = ["[Script Info]","ScriptType: v4.00+",f"PlayResX: {width}",f"PlayResY: {height}",
+             "WrapStyle: 0","[V4+ Styles]",
+             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+             f"Style: Main,Segoe UI,{font},&H00FFFFFF,&H00FFFFFF,&H90171717,&H60000000,-1,0,0,0,100,100,0,0,1,{font*.065:.1f},2,2,{width//10},{width//10},{round(height*.18)},1",
+             "[Events]","Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    def clock(seconds):
+        return fmt_time(seconds).replace(",",".")[:-1]
+    offset = 0
+    count = 0
+    for scene in scenes:
+        for cue in scene["captions"]:
+            # Only the fixed style tags below are interpreted by libass.
+            words = re.sub(r"[{}\\]","",cue["text"]).split()
+            if not words:
+                continue
+            emphasis = max(range(len(words)), key=lambda i:(
+                bool(re.match(r"chlorofil|karotenoid|antocyjan|purpur|pomarańcz|żółt|czerwień",words[i],re.I)),
+                len(words[i])))
+            words[emphasis] = r"{\c&H0067D9FF&}"+words[emphasis]+r"{\c&H00FFFFFF&}"
+            content = r"{\fad(85,65)\fscx94\fscy94\t(0,125,\fscx100\fscy100)}"+" ".join(words)
+            lines.append(f'Dialogue: 0,{clock(offset+cue["start"])},{clock(offset+cue["end"])},Main,,0,0,0,,{content}')
+            count += 1
+        offset += scene["duration"]
+    if count:
+        target.write_text("\n".join(lines)+"\n",encoding="utf-8")
+    return bool(count)
+
+
+def mix_audio(folder, scenes, tool, ducking, *, normalize=False):
     args = [tool, "-v", "error", "-y"]
     filters, groups, offset, index = [], {"voice": [], "music": [], "effect": []}, 0, 0
     for scene in scenes:
@@ -131,7 +216,9 @@ def mix_audio(folder, scenes, tool, ducking):
                         "[music][sidechain]sidechaincompress=threshold=0.025:ratio=8:attack=15:release=280[ducked]"])
         groups.update(voice="spoken", music="ducked")
     mixed = mix(groups.values(), "mixed")
-    filters.append(f"[{mixed}]alimiter=limit=0.95:latency=1[out]")
+    level = "loudnorm=I=-16:LRA=7:TP=-2,aresample=48000," if normalize else ""
+    limiter = "alimiter=limit=0.95:latency=1" + (":level=0" if normalize else "")
+    filters.append(f"[{mixed}]{level}{limiter}[out]")
     target = folder / "sound.wav"
     run_command(args + ["-filter_complex", ";".join(filters), "-map", "[out]",
                         "-c:a", "pcm_s16le", str(target)], folder, timeout=180)

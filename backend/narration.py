@@ -1,9 +1,55 @@
 """Use installed Windows speech voices. Scene text is only read as data."""
 import os
+import re
+import json
 import wave
 from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.processes import Cancelled, run_command
+from backend.tool_resolver import data_roots, resolve_tool
+
+
+class Voice(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    provider: Literal["auto","windows","piper"] = "auto"
+    speed: float = Field(default=1,ge=.8,le=1.25,allow_inf_nan=False)
+    pause: float = Field(default=.25,ge=0,le=.8,allow_inf_nan=False)
+    pronunciation: dict[str,str] = Field(default_factory=dict,max_length=20)
+
+    @field_validator("pronunciation")
+    @classmethod
+    def valid_words(cls, value):
+        if any(not re.fullmatch(r"[\w-]{1,48}",key) or not re.fullmatch(r"[\w -]{1,80}",spoken)
+               for key,spoken in value.items()):
+            raise ValueError("Podaj słowa i ich wymowę bez znaków specjalnych.")
+        return value
+
+    def spoken(self, line):
+        if not self.pronunciation:
+            return line
+        words = {key.casefold():value for key,value in self.pronunciation.items()}
+        return re.sub(r"[\w-]+",lambda match:words.get(match[0].casefold(),match[0]),line)
+
+
+def piper_runtime():
+    for root in data_roots():
+        home = root/"piper-pl"
+        binary = home/"piper"/"piper.exe"
+        model = home/"pl_PL-gosia-medium.onnx"
+        if binary.is_file() and model.is_file() and model.with_suffix(".onnx.json").is_file():
+            return binary,model
+    return None
+
+
+def provider(voice, culture):
+    if voice.provider!="windows" and culture=="pl-PL" and piper_runtime():
+        return "piper"
+    if voice.provider=="piper":
+        raise ValueError("Brak lokalnego głosu Gosia dla języka polskiego.")
+    return "windows"
 
 
 _SPEAK = """
@@ -28,7 +74,27 @@ try {
 """
 
 
-def synthesize(folder: Path, lines: list[str], culture: str) -> list[Path]:
+def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None = None) -> list[Path]:
+    if voice:
+        lines = [voice.spoken(line) for line in lines]
+        if provider(voice,culture)=="piper":
+            binary,model = piper_runtime()
+            audio = folder/"narration"
+            audio.mkdir(parents=True,exist_ok=True)
+            # The Windows runtime accepts only single-codepoint eSpeak symbols.
+            config = json.loads(model.with_suffix(".onnx.json").read_text(encoding="utf-8"))
+            config["phoneme_id_map"] = {k:v for k,v in config["phoneme_id_map"].items() if len(k)==1}
+            local = audio/"piper.json"
+            local.write_text(json.dumps(config,ensure_ascii=False),encoding="utf-8")
+            outputs = [audio/f"scene-{index:02}.wav" for index in range(len(lines))]
+            payload = "".join(json.dumps(dict(text=line,output_file=str(path)),ensure_ascii=False)+"\n"
+                              for line,path in zip(lines,outputs))
+            run_command([str(binary),"--model",str(model),"--config",str(local),"--json-input",
+                         "--length_scale",str(1/voice.speed),"--sentence_silence",str(voice.pause if len(lines)==1 else 0)],
+                        binary.parent,stdin=payload,timeout=180)
+            if not all(path.is_file() for path in outputs):
+                raise ValueError("Piper nie zapisał wszystkich wypowiedzi.")
+            return outputs
     if os.name != "nt":
         raise ValueError("Lektor systemowy wymaga Windows")
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -48,18 +114,27 @@ def synthesize(folder: Path, lines: list[str], culture: str) -> list[Path]:
         raise
     except RuntimeError as error:
         raise ValueError(f"Nie udało się użyć głosu {culture}. Sprawdź głosy systemowe w Windows.") from error
-    return [path.with_suffix(".wav") for path in files]
+    paths = [path.with_suffix(".wav") for path in files]
+    if voice and voice.speed!=1:
+        for path in paths:
+            target = path.with_suffix(".speed.wav")
+            run_command([resolve_tool("ffmpeg"),"-v","error","-y","-i",str(path),"-af",f"atempo={voice.speed}",
+                         str(target)],audio,timeout=30)
+            target.replace(path)
+    return paths
 
 
-def fit(path, length, duration, ffmpeg):
+def fit(path, length, duration, ffmpeg, pause=None):
     """Keep the original voice pitch, leaving a short pause between sentences."""
-    speed = length / (duration - min(.15, duration*.05))
+    rest = min(.15, duration*.05) if pause is None else min(pause, duration*.2)
+    speed = length / (duration - rest)
     if speed > 1.65:
         raise ValueError(f"Scena {int(path.stem[-2:])+1}: skróć wypowiedź lektora lub wydłuż scenę.")
-    if .92 <= speed <= 1:
+    minimum = .92 if pause is None else .8
+    if minimum <= speed <= 1 and pause is None:
         return path
     target = path.with_suffix(".fit.wav")
-    run_command([ffmpeg,"-v","error","-y","-i",str(path),"-af",f"atempo={max(.92,speed):.6f}",
+    run_command([ffmpeg,"-v","error","-y","-i",str(path),"-af",f"atempo={max(minimum,speed):.6f}",
                  str(target)],path.parent,timeout=30)
     return target
 

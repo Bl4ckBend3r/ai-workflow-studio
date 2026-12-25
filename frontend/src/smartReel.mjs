@@ -11,11 +11,13 @@ export function productionScenes(plan, data, renderer, production) {
     const suggested = shots.includes(visualTemplate) ? visualTemplate : shots[i % shots.length]
     const template = i === plan.scenes.length-1 ? shots.at(-1) : suggested
     const visual = {template, renderer, camera:['ken-burns','pan','zoom','pan'][i%4],
-      transition:['crossfade','fade','slide','cut'][i%4]}
+      overlay:'none',palette:'cinema',typography:'sans',
+      transition:i===plan.scenes.length-1?'crossfade':'cut'}
     if (bars?.length >= 2 && !charts.has(JSON.stringify(bars))) {
       charts.add(JSON.stringify(bars))
       chart = bars
       visual.template = 'animated-infographics'
+      visual.overlay = 'bars'
       visual.bars = bars
       if (renderer === 'auto' && charts.size === 1) {
         visual.renderer = 'blender'
@@ -45,7 +47,7 @@ export function reelWorkflow({name, scenes, data, style, production, automatic, 
         negative:automatic?'text, watermark, logo, low quality, blurry, collage, split screen':''}},
     {kind:'reel',label:'Produkcja rolki',reel:{format:data.format,resolution:data.resolution,fps:data.fps,
       voice:data.voice||'none',syncNarration:false,smartCaptions:true,camera:'ken-burns',
-      fitSpeech:automatic,showTitles:!automatic,placements:[]}},
+      fitSpeech:automatic,showTitles:!automatic,editorial:automatic,speech:data.speech,placements:[]}},
     {kind:'output',label:'Plik MP4'}
   ]
   const nodes=blocks.map((data,i)=>({id:'reel'+i,position:{x:i*270,y:80},data}))

@@ -78,6 +78,8 @@ class Settings(BaseModel):
     smartCaptions: bool = False
     fitSpeech: bool = False
     showTitles: bool = True
+    editorial: bool = False
+    speech: narration.Voice = Field(default_factory=narration.Voice)
     captionStyle: SubtitleStyle = Field(default_factory=SubtitleStyle)
     placements: list[Placement] = Field(default_factory=list, max_length=120)
 
@@ -230,11 +232,22 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
     if settings.voice != "none":
         missing = [i for i in range(1, len(scenes)+1) if "voice" not in declared[i]]
         if missing:
-            speeches = narration.synthesize(folder, [scenes[i-1].narration or scenes[i-1].text for i in missing], settings.voice)
-            for i, path in zip(missing, speeches):
-                length = length_of(probe(path, ffprobe), "audio")
+            lines = [scenes[i-1].narration or scenes[i-1].text for i in missing]
+            speeches = narration.synthesize(folder,lines,settings.voice,settings.speech if settings.editorial else None)
+            lengths = [length_of(probe(path,ffprobe),"audio") for path in speeches]
+            if settings.editorial and settings.fitSpeech and len(missing)==len(scenes) and not settings.placements:
+                # Allocate the fixed frame budget to speech, including pauses between sentences.
+                weights = [length + settings.speech.pause for length in lengths]
+                total = round(sum(s.duration for s in scenes)*settings.fps)
+                previous = 0
+                for i,scene in enumerate(scenes):
+                    end = round(total*sum(weights[:i+1])/sum(weights))
+                    scene.duration = (end-previous)/settings.fps
+                    previous = end
+            for i, path, length in zip(missing, speeches,lengths):
                 if settings.fitSpeech:
-                    path = narration.fit(path, length, scenes[i-1].duration, resolve_tool("ffmpeg"))
+                    path = narration.fit(path, length, scenes[i-1].duration, resolve_tool("ffmpeg"),
+                                         settings.speech.pause if settings.editorial else None)
                     length = length_of(probe(path, ffprobe), "audio")
                     if length > scenes[i-1].duration+.001:
                         raise ValueError(f"Scena {i}: skróć wypowiedź lektora.")
@@ -312,8 +325,11 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                         layers=sorted(final_layers,key=lambda layer: bool(layer.get("graphic"))))
         if (settings.smartCaptions and captions) or (scene.qualityFixes and scene.qualityFixes.captionFit):
             compiled["qcCaptionFit"] = True
-        if scene.visual is not None:
-            visual = visual_engine.resolve(scene.visual,scene.text,scene.visualPrompt)
+        if scene.visual is not None or settings.editorial:
+            options = scene.visual or visual_engine.Options()
+            if settings.editorial:
+                options = visual_engine.direct(options,scene.narration,scene.visualPrompt,i)
+            visual = visual_engine.resolve(options,scene.text,scene.visualPrompt)
             transition = visual.pop("transition")
             compiled.update(visual=visual,camera=visual["camera"],
                             transition=transition if scene.visual.transition or settings.transition=="preset" else settings.transition)
@@ -339,7 +355,7 @@ def scene_key(scene, settings, versions, known):
                **({"digest":fingerprint(layer["path"],known)} if layer.get("path") else {})}
               for layer in scene["layers"] if layer["role"] in {"video","image","text"}]
     config = dict(layers=visual, duration=scene["duration"], camera=scene["camera"],
-                  captions=scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
+                  captions=[] if settings.editorial else scene["captions"], preset=settings.preset, style=settings.captionStyle.model_dump(),
                   size=dimensions(settings), fps=settings.fps,
                   tools={name: version for name,version in versions.items() if name not in {"remotion","blender"}})
     if scene.get("renderMode") == "ffmpeg":
@@ -406,6 +422,8 @@ def cached_scene(cachedir, scene, settings, tools, versions, env, known):
         with tempfile.TemporaryDirectory(dir=cachedir) as temporary:
             working = Path(temporary)
             staged = stage_visuals(scene, working, tools["ffmpeg"], settings)
+            if settings.editorial:
+                staged["captions"] = []
             renderer = scene.get("renderMode", "hyperframes")
             preset = reel_visual.PRESETS[settings.preset]
             output = working/"scene.mp4"
@@ -546,6 +564,13 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
         video_map = ["-map",f"[{current}]"]
         default_encoder = "libx264"
         audio_index = len(clips)
+    if settings.editorial and reel_audio.write_ass(scenes,folder/"captions.ass",dimensions(settings)):
+        if video_filter:
+            video_filter[-1] += f";[{current}]ass=captions.ass[captioned]"
+            video_map = ["-map","[captioned]"]
+        else:
+            video_filter = ["-vf","ass=captions.ass"]
+        default_encoder = "libx264"
     audio_args = ["-map",f"{audio_index}:a:0","-c:a","aac"] if audio else ["-an"]
     if audio:
         inputs.extend(["-i", audio.name])
@@ -620,7 +645,8 @@ def render(settings, received, root, folder, *, selected=None):
     versions = {"template": fingerprint(Path(reel_visual.__file__),{}), "pipeline":fingerprint(Path(__file__),{}),
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
-    if any(scene.visual and scene.visual.renderer == "blender" for scene in scenes):
+    compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
+    if any(scene.get("visual",{}).get("renderer")=="blender" for scene in compiled):
         tools["blender"] = resolve_tool("blender")
         if tools["blender"]:
             versions["blender"] = dict(binary=Path(tools["blender"]).stat().st_mtime_ns,
@@ -647,9 +673,10 @@ def render(settings, received, root, folder, *, selected=None):
         tools["hyperframes"] = None
     for name in ("ffmpeg","ffprobe"):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
-    compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",compiled,settings,tools,versions,env)
-    audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking)
+    audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking,normalize=settings.editorial)
+    if settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
+        reel_audio.align_speech(compiled,audio)
     encoding = assemble(folder,clips,compiled,settings,audio,tools["ffmpeg"])
     duration = sum(s["duration"] for s in compiled)
     try:
@@ -660,6 +687,9 @@ def render(settings, received, root, folder, *, selected=None):
                                      "Sprawdź ustawienia FPS i długości końcowej sceny.") from exc
     info["qualityReport"] = reel_quality.analyze(folder/"video.mp4",compiled,dimensions(settings),
                                                 settings.captionStyle,settings.fps,info,tools["ffmpeg"])
+    if settings.editorial:
+        info["qualityReport"]["scope"] = "technical"
+        info["qualityReport"]["visualReview"] = "manual"
     info.update(**encoding,cacheHits=hits,scenes=len(compiled),quality="preview" if settings.resolution==360 else "final")
     clips, start = [], 0
     for scene in compiled:

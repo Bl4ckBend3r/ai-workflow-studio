@@ -7,7 +7,8 @@ export default function QualityReport({report,navigate,fix}) {
   if(!report?.scenes?.length) return null
   const {error=0,warning=0,info=0} = report.counts || {}
   return <details className="quality-report" open={!!fix}>
-    <summary>Kontrola jakości · {error} błędów · {warning} ostrzeżeń · {info} informacji</summary>
+    <summary>Kontrola techniczna · {error} błędów · {warning} ostrzeżeń · {info} informacji</summary>
+    <p>Oceń osobno trafność obrazów, rytm montażu i naturalność lektora w podglądzie filmu.</p>
     {!error&&!warning&&!info&&<p>Kontrola zakończona bez uwag.</p>}
     {report.scenes.filter(row=>row.findings.length).map(row=><section key={row.scene}>
       <strong>Scena {row.index} · {row.scene}</strong>

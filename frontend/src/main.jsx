@@ -1,5 +1,6 @@
 import IntegrationCard from './IntegrationCard.jsx';
 import {productionScenes,reelWorkflow} from './smartReel.mjs';
+import VoiceFields from './VoiceFields.jsx';
 import {integrationStatus} from './integrationStatus.mjs';
 import React,{useEffect,useMemo,useRef,useState,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -103,7 +104,8 @@ function FilmFields({data,change,disabled}){
 function Wizard({load,tools,active}){
  const [budget,setBudget]=useState({maxRequests:1,maxTokens:4096})
  const resourceId=useRef(crypto.randomUUID())
- const [data,set]=useState({...preset,format:'9:16',duration:30,scenes:6,voice:'pl-PL'}),[topic,title]=useState('')
+ const [data,set]=useState({...preset,format:'9:16',duration:30,scenes:6,voice:'pl-PL',
+   speech:{provider:'auto',speed:1,pause:.25,pronunciation:{}}}),[topic,title]=useState('')
  const [production,setProduction]=useState('fast'),[provider,pick]=useState('local')
  const [audio,setAudio]=useState({})
  const [style,setStyle]=useState('Filmowy, naturalne światło')
@@ -175,9 +177,10 @@ function Wizard({load,tools,active}){
   set({...data,duration,scenes:Math.min(12,Math.max(4,Math.round(duration/5)))})
   setDraft(null)
  }}/></label>
- <label>Język narracji<select value={data.voice} onChange={e=>{set({...data,voice:e.target.value});setDraft(null)}}>
+ <label>Język narracji<select value={data.voice} onChange={e=>{set({...data,voice:e.target.value,speech:{...data.speech,provider:'auto'}});setDraft(null)}}>
  <option value="pl-PL">Polski</option><option value="en-US">Angielski</option><option value="none">Bez lektora</option>
  </select></label></div>
+ {data.voice!=='none'&&<VoiceFields language={data.voice} value={data.speech} change={speech=>set({...data,speech})}/>}
  <label>Styl wizualny<input maxLength={100} value={style} onChange={e=>{setStyle(e.target.value);setDraft(null)}}/></label>
  {['music','effect'].map(role=><label key={role}>{role==='music'?'Muzyka w tle':'Efekt na początku'} · opcjonalnie
   <input type="file" accept=".wav,.mp3,.ogg,.flac,.m4a" onChange={e=>addAudio(role,e.target.files[0])}/>

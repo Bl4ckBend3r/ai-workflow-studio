@@ -61,7 +61,7 @@ class Treatment(BaseModel):
 
 class BlenderOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    template: Literal["auto","typography","product","chart","abstract"] = "auto"
+    template: Literal["auto","typography","product","chart","abstract","leaf"] = "auto"
     device: Literal["auto","cpu","gpu"] = "auto"
     depth: float = Field(default=.15,ge=.02,le=.6)
     spin: float = Field(default=1,ge=-3,le=3)
@@ -118,6 +118,29 @@ def automatic(text, prompt, bars):
         if re.search(pattern,media):
             return template
     return "kinetic-typography" if text.endswith("!") else "cinematic-storytelling"
+
+
+def direct(options, narration, prompt, index):
+    """Keep automatic shots on one visual language, with diagrams driven by subject matter."""
+    data = options.model_dump(exclude_none=True)
+    if options.bars:
+        return options
+    data.update(overlay="none",palette="cinema",typography="sans",easing="ease-in-out")
+    if options.transition in (None,"fade","slide","zoom"):
+        data["transition"] = "cut"
+    if options.renderer in (None,"auto"):
+        data["renderer"] = "hyperframes-2"
+        if re.search(r"\bchlorofil\w*\b|\bchlorophyll\b",narration.casefold()) and re.search(
+                r"liś|liśc|leaf|leaves|forest|las", (narration+" "+prompt).casefold()):
+            data.update(renderer="blender",blender=dict(template="leaf",camera="orbit",samples=1))
+    if not options.motion:
+        close = bool(re.search(r"macro|close.up|detail|zbliżenie",prompt.casefold()))
+        # A controlled push, with a matching direction on adjacent detail shots.
+        start,finish = ((1.12,1.04) if close else (1.05,1.16))
+        data["motion"] = {"media":{"keyframes":[
+            {"at":0,"x":-2 if index%2 else 2,"scale":start},
+            {"at":1,"x":2 if index%2 else -2,"scale":finish}]}}
+    return Options.model_validate(data)
 
 
 def resolve(options, text, prompt=""):

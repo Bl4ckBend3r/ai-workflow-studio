@@ -1,5 +1,11 @@
 # STATE – Reel Production Engine 0.3
 
+Smart Reel · montaż redakcyjny. Domyślna produkcja wybiera lokalny Piper Gosia dla polskiego, z opcją Windows. Głos, próbka, tempo, pauzy i słownik wymowy w kreatorze. Piper 2023.11.14-2 i Gosia medium w ignorowanym `studio-data/piper-pl`. Zweryfikowano rozmiary, SHA-256 modelu i identyfikator konfiguracji. W kopii roboczej konfiguracji pominięto pięć wieloznakowych fonemów nieobsługiwanych przez Windows Piper. Próbki Pauliny i Gosi sprawdzono lokalnym Whisper. Obie zawierały błędy transkrypcji terminów, więc napisy zachowują oryginalną pisownię. Naturalności nie oceniono odsłuchem.
+
+Zachowano jesienny storyboard i sześć obrazów SDXL. Po krótkich podglądach poprawiono ziarnistość materiału liścia 3D. Jeden końcowy render `studio-data/auto30/autumn-edit/final/video.mp4`, bez dodatkowych wywołań LLM. HyperFrames i Blender, 30 s, 720 × 1280, 720 klatek, H.264/AAC, −16 LUFS, szczyt −3,9 dBFS. Długości ujęć wyznaczono według nagrań, 12 fragmentów SRT z granicami dopasowanymi przez Whisper. Animowane napisy nakładane po przejściach. Próbka głosu z API zwróciła WAV 22050 Hz. 10 testów Python, 2 JS i build przeszły.
+
+Technicznie QC bez uwag. Ocena klatek osobno. Makro klonu, zmiana pigmentu na modelu 3D, żółte brzozy i czerwony liść z rosą ilustrują wyjaśnienie. Ujęcie lasu z zamgloną ścieżką słabiej pokazuje oszczędzanie wody, a iglaste drzewa w finale osłabiają ciągłość. Model liścia jest ilustracją, nie symulacją biologiczną.
+
 Automatyczny Smart Reel. Kreator filmów → Utwórz rolkę MP4. Domyślna ścieżka lokalna planuje, normalizuje JSON i uruchamia cztery bloki, bez ręcznego zatwierdzania scen. Bielik otrzymuje schemat ze stałą liczbą scen. Aktywne duplikaty grafu współdzielą wykonanie. Obrazy są dekodowane i sprawdzane pod kątem pustych lub powtarzanych kadrów. Dwie dodatkowe próby z innym seedem. Ręczne projekty zachowują akceptację.
 
 Test GUI „Dlaczego liście jesienią zmieniają kolor?”. Pierwsze wywołanie Bielika odrzucono z powodu formatu scen. Po poprawce jedno wywołanie (1263/350 tokenów) dało sześć ujęć. Bez zewnętrznych usług i ręcznych zmian storyboardu. W trakcie testów poprawiono nazwę grafu, anulowano zdublowane wykonanie i wznowiono po konflikcie kolejki ComfyUI. Ostateczne kliknięcie użyło planu i pięciu obrazów z cache. Zabezpieczenie przed duplikatami sprawdzono testem jednostkowym.

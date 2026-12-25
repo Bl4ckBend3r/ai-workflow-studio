@@ -27,7 +27,7 @@ from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -453,6 +453,27 @@ class SmartReelPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     style: str = Field(min_length=1,max_length=900)
     scenes: list[SmartReelScene] = Field(min_length=1,max_length=12)
+
+
+class VoicePreview(BaseModel):
+    text: str = Field(min_length=1,max_length=240)
+    language: Literal["pl-PL","en-US"]
+    speech: reel.narration.Voice
+
+
+@app.get("/api/reel/voices")
+def reel_voices():
+    return {"piper":bool(reel.narration.piper_runtime()),"windows":os.name=="nt"}
+
+
+@app.post("/api/reel/voice-preview")
+def voice_preview(request: VoicePreview):
+    try:
+        with tempfile.TemporaryDirectory(dir=DATA) as temporary:
+            path, = reel.narration.synthesize(Path(temporary),[request.text],request.language,request.speech)
+            return Response(path.read_bytes(),media_type="audio/wav")
+    except (ValueError,RuntimeError,OSError) as exc:
+        raise HTTPException(422,str(exc)) from exc
 
 
 @app.post("/api/reel/local-models")
