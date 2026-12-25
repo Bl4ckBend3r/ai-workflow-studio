@@ -192,7 +192,7 @@ function Wizard({load,tools,active}){
   set({...data,duration,scenes:Math.min(12,Math.max(4,Math.round(duration/5)))})
   setDraft(null)
  }}/></label>
- <label>Język narracji<select value={data.voice} onChange={e=>{set({...data,voice:e.target.value,speech:{...data.speech,provider:'auto'}});setDraft(null)}}>
+  <label>Język narracji<select value={data.voice} onChange={e=>{set({...data,voice:e.target.value,speech:{...data.speech,provider:'auto',piperVoice:'gosia'}});setDraft(null)}}>
  <option value="pl-PL">Polski</option><option value="en-US">Angielski</option><option value="none">Bez lektora</option>
  </select></label></div>
  {data.voice!=='none'&&<VoiceFields language={data.voice} value={data.speech} change={speech=>set({...data,speech})}/>}

@@ -105,7 +105,10 @@ def aligned_cues(cue, words):
     matched = {i+n:words[j+n] for i,j,count in matcher.get_matching_blocks() for n in range(count)}
     if not matched:
         return [cue]
-    split = min((i for i in matched if 1<i<len(tokens)-1),key=lambda i:abs(i-len(tokens)/2),default=None)
+    # Prefer clause boundaries. Don't orphan a reflexive particle or a preposition.
+    candidates = [i for i in matched if 1<i<len(tokens)-1 and tokens[i].casefold()!="się"
+                  and tokens[i-1].casefold() not in {"w","z","do","na","od","po","i","a","o"}]
+    split = min(candidates,key=lambda i:(not tokens[i-1].endswith((",",":",";")),abs(i-len(tokens)/2)),default=None)
     if len(tokens)<5 or split is None:
         split = len(tokens)
     cues = []

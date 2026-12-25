@@ -1,5 +1,6 @@
 import React, {lazy,Suspense,useEffect,useState} from 'react'
 import {LayerMotion} from './SceneVisualFields'
+import VoiceFields from './VoiceFields'
 
 const TimelineEditor = lazy(()=>import('./TimelineEditor'))
 
@@ -125,10 +126,14 @@ export default function ReelFields({value = {}, change, disabled, sources = [], 
         value={value.camera || 'preset'} onChange={v => update('camera', v)}/>
       <Select label="Klatki/s" options={{24:'24',25:'25',30:'30',60:'60'}} value={value.fps || 30}
         onChange={v => update('fps', +v)}/>
-      <Select label="Lektor Windows" options={{none:'Bez głosu systemowego','pl-PL':'Polski','en-US':'Angielski'}}
-        value={value.voice || 'none'} onChange={v => update('voice', v)}/>
+      <Select label="Lektor" options={{none:'Bez lektora','pl-PL':'Polski','en-US':'Angielski'}}
+        value={value.voice || 'none'} onChange={v => change({...value,voice:v,
+          speech:{...value.speech,provider:'auto'}})}/>
       <NumberField label="Głośność lektora (×)" value={value.voiceGain ?? 1} max={3} onChange={v => update('voiceGain', v)}/>
     </div>
+    {value.voice&&value.voice!=='none'&&<VoiceFields language={value.voice}
+      value={{provider:value.editorial?'auto':'windows',speed:1,pause:.25,pronunciation:{},...value.speech}}
+      change={speech=>change({...value,speech,editorial:true,naturalSpeech:true})}/>}
     {Object.entries({syncNarration:'Wydłuż sceny do czasu narracji',ducking:'Ścisz muzykę pod głosem',subtitles:'Wyświetl napisy'}).map(([key, name]) =>
       <label className="reel-check" key={key}><input type="checkbox" checked={value[key] !== false}
         onChange={e => update(key, e.target.checked)}/> {name}</label>)}

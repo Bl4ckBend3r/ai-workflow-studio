@@ -1,4 +1,4 @@
-"""Use installed Windows speech voices. Scene text is only read as data."""
+"""Local speech synthesis. Scene text is only read as data."""
 import os
 import http.client
 import io
@@ -16,7 +16,9 @@ from backend.tool_resolver import data_roots, resolve_tool
 
 class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: Literal["auto","windows","piper","local"] = "auto"
+    provider: Literal["auto","windows","piper","local","mms"] = "auto"
+    piperVoice: Literal["gosia","darkman"] = "gosia"
+    device: Literal["auto","cpu","gpu"] = "auto"
     style: Literal["natural","calm","expressive"] = "natural"
     port: int = Field(default=8880,ge=1,le=65535,strict=True)
     model: str = Field(default="tts-1",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
@@ -34,29 +36,43 @@ class Voice(BaseModel):
         return value
 
     def spoken(self, line):
-        if not self.pronunciation:
-            return line
         words = {key.casefold():value for key,value in self.pronunciation.items()}
         return re.sub(r"[\w-]+",lambda match:words.get(match[0].casefold(),match[0]),line)
 
 
-def piper_runtime():
+def piper_runtime(name="gosia"):
     for root in data_roots():
         home = root/"piper-pl"
         binary = home/"piper"/"piper.exe"
-        model = home/"pl_PL-gosia-medium.onnx"
+        model = home/f"pl_PL-{name}-medium.onnx"
         if binary.is_file() and model.is_file() and model.with_suffix(".onnx.json").is_file():
             return binary,model
+    return None
+
+
+def mms_runtime():
+    python = Path.home()/"Documents/comfy/ComfyUI/.venv/Scripts/python.exe"
+    if not python.is_file():
+        return None
+    for root in data_roots():
+        model = root/"mms-tts-pol"
+        if all((model/name).is_file() for name in ("config.json","model.safetensors","vocab.json",
+                                                   "tokenizer_config.json","special_tokens_map.json")):
+            return python,model
     return None
 
 
 def provider(voice, culture):
     if voice.provider=="local":
         return "local"
-    if voice.provider!="windows" and culture=="pl-PL" and piper_runtime():
+    if voice.provider=="mms":
+        if culture!="pl-PL" or not mms_runtime():
+            raise ValueError("MMS-TTS wymaga lokalnego polskiego modelu i środowiska VITS.")
+        return "mms"
+    if voice.provider!="windows" and culture=="pl-PL" and piper_runtime(voice.piperVoice):
         return "piper"
     if voice.provider=="piper":
-        raise ValueError("Brak lokalnego głosu Gosia dla języka polskiego.")
+        raise ValueError("Brak wybranego głosu Piper dla języka polskiego.")
     return "windows"
 
 
@@ -110,16 +126,35 @@ def local_speech(voice, text):
 
 def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None = None) -> list[Path]:
     if voice:
+        if culture=="pl-PL":
+            # Keep written abbreviations in the captions. User pronunciations take priority.
+            words = {"AI":"ej aj","CPU":"ce pe u","GPU":"gie pe u","HTML":"ha te em el","USB":"u es be"}
+            words.update(voice.pronunciation)
+            voice = voice.model_copy(update={"pronunciation":words})
         lines = [voice.spoken(line) for line in lines]
-        if provider(voice,culture)=="local":
+        engine = provider(voice,culture)
+        if engine=="mms":
+            python,model = mms_runtime()
+            audio = folder/"narration"
+            audio.mkdir(parents=True,exist_ok=True)
+            outputs = [audio/f"scene-{index:02}.wav" for index in range(len(lines))]
+            payload = json.dumps(dict(lines=lines,style=voice.style,speed=voice.speed,
+                                      device=voice.device,pause=voice.pause),ensure_ascii=False)
+            env = dict(os.environ,HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",HF_HUB_DISABLE_TELEMETRY="1")
+            run_command([str(python),"-I",str(Path(__file__).with_name("mms_worker.py")),str(model)],
+                        audio,stdin=payload,timeout=240,env=env)
+            if not all(path.is_file() for path in outputs):
+                raise ValueError("MMS nie zapisał wszystkich wypowiedzi.")
+            return outputs
+        if engine=="local":
             audio = folder/"narration"
             audio.mkdir(parents=True,exist_ok=True)
             outputs = [audio/f"scene-{index:02}.wav" for index in range(len(lines))]
             for path,line in zip(outputs,lines):
                 path.write_bytes(local_speech(voice,line))
             return outputs
-        if provider(voice,culture)=="piper":
-            binary,model = piper_runtime()
+        if engine=="piper":
+            binary,model = piper_runtime(voice.piperVoice)
             audio = folder/"narration"
             audio.mkdir(parents=True,exist_ok=True)
             # The Windows runtime accepts only single-codepoint eSpeak symbols.
@@ -168,18 +203,15 @@ def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None
     return paths
 
 
-def fit(path, length, duration, ffmpeg, pause=None):
-    """Keep the original voice pitch, leaving a short pause between sentences."""
-    rest = min(.15, duration*.05) if pause is None else min(pause, duration*.2)
-    speed = length / (duration - rest)
-    if speed > 1.65:
-        raise ValueError(f"Scena {int(path.stem[-2:])+1}: skróć wypowiedź lektora lub wydłuż scenę.")
-    minimum = .92 if pause is None else .8
-    if minimum <= speed <= 1 and pause is None:
-        return path
-    target = path.with_suffix(".fit.wav")
-    run_command([ffmpeg,"-v","error","-y","-i",str(path),"-af",f"atempo={max(minimum,speed):.6f}",
-                 str(target)],path.parent,timeout=30)
+def audition(path):
+    """Ten-second excerpt, with silence for short takes and no tempo conversion."""
+    ffmpeg = resolve_tool("ffmpeg")
+    if not ffmpeg:
+        raise ValueError("Próbka wymaga FFmpeg.")
+    target = path.with_name("audition.wav")
+    run_command([ffmpeg,"-v","error","-y","-i",str(path),"-af",
+                 "apad=whole_dur=10,atrim=duration=10,afade=t=out:st=9.94:d=0.06",
+                 "-c:a","pcm_s16le",str(target)],path.parent,timeout=30)
     return target
 
 

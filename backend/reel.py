@@ -236,32 +236,18 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             lines = [scenes[i-1].narration or scenes[i-1].text for i in missing]
             speeches = narration.synthesize(folder,lines,settings.voice,settings.speech if settings.editorial else None)
             lengths = [length_of(probe(path,ffprobe),"audio") for path in speeches]
-            if settings.naturalSpeech:
+            if settings.naturalSpeech or settings.fitSpeech:
                 for i,length in zip(missing,lengths):
                     scene = scenes[i-1]
-                    pause = settings.speech.pause if i<len(scenes) else 0
-                    scene.duration = max(.5,math.ceil((length+pause)*settings.fps)/settings.fps)
+                    pause = settings.speech.pause if settings.naturalSpeech and i<len(scenes) else 0
+                    spoken_duration = max(.5,math.ceil((length+pause)*settings.fps)/settings.fps)
+                    scene.duration = spoken_duration if settings.naturalSpeech else max(scene.duration,spoken_duration)
                     for layer in assigned[i]:
                         if layer["role"] in {"music","effect"} and layer["end"] is not None:
                             layer["end"] = min(layer["end"],scene.duration)
                             layer["fadeIn"] = min(layer["fadeIn"],layer["end"]/3)
                             layer["fadeOut"] = min(layer["fadeOut"],layer["end"]/3)
-            elif settings.editorial and settings.fitSpeech and len(missing)==len(scenes) and not settings.placements:
-                # Allocate the fixed frame budget to speech, including pauses between sentences.
-                weights = [length + settings.speech.pause for length in lengths]
-                total = round(sum(s.duration for s in scenes)*settings.fps)
-                previous = 0
-                for i,scene in enumerate(scenes):
-                    end = round(total*sum(weights[:i+1])/sum(weights))
-                    scene.duration = (end-previous)/settings.fps
-                    previous = end
             for i, path, length in zip(missing, speeches,lengths):
-                if settings.fitSpeech and not settings.naturalSpeech:
-                    path = narration.fit(path, length, scenes[i-1].duration, resolve_tool("ffmpeg"),
-                                         settings.speech.pause if settings.editorial else None)
-                    length = length_of(probe(path, ffprobe), "audio")
-                    if length > scenes[i-1].duration+.001:
-                        raise ValueError(f"Scena {i}: skróć wypowiedź lektora.")
                 assigned[i].append(dict(role="voice", start=0, end=None, offset=0, gain=1,
                                         fadeIn=0, fadeOut=0, path=path, length=length))
     preset = reel_visual.PRESETS[settings.preset]

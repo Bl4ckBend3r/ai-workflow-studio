@@ -10,6 +10,26 @@ from test_workflow import client
 
 
 class SmartReelTests(unittest.TestCase):
+    def test_speech_boundaries_preserve_polish_phrases(self):
+        from backend import reel_audio
+        line = "Gdy ubywa chlorofilu, pojawiają się żółte i pomarańczowe odcienie."
+        words = [dict(text=word,start=i*.5,end=(i+1)*.5) for i,word in enumerate(line.split())]
+        cues = reel_audio.aligned_cues(dict(text=line,start=0,end=5),words)
+        self.assertEqual(cues[1]["start"],1.5)
+        self.assertTrue(cues[1]["text"].startswith("pojawiają się"))
+        self.assertEqual(" ".join(c["text"] for c in cues),line)
+
+    def test_legacy_fit_never_stretches_or_cuts_voice(self):
+        scenes = storyboard.scenes_of([dict(text="A",duration=5),dict(text="B",duration=2)])
+        settings = reel.Settings(fps=24,editorial=True,voice="pl-PL",fitSpeech=True)
+        with patch.object(reel.narration,"synthesize",return_value=[Path("a.wav"),Path("b.wav")]), \
+             patch.object(reel.narration,"run_command") as runner, patch.object(reel,"probe",side_effect=[
+                {"streams":[{"codec_type":"audio","duration":length}]} for length in (1.5,2.5)]):
+            output = reel.compile_scenes(settings,scenes,[],Path("."),None,Path("."))
+            runner.assert_not_called()
+            self.assertEqual([s["duration"] for s in output],[5,2.5])
+            self.assertEqual([s["captions"][0]["end"] for s in output],[1.5,2.5])
+
     def test_local_neural_speech_is_loopback_only(self):
         import io
         import wave
@@ -68,7 +88,7 @@ class SmartReelTests(unittest.TestCase):
         scenes = storyboard.scenes_of([dict(text="A",duration=5),dict(text="B",duration=5)])
         settings = reel.Settings(fps=24,editorial=True,voice="pl-PL",naturalSpeech=True,fitSpeech=True)
         with patch.object(reel.narration,"synthesize",return_value=[Path("a.wav"),Path("b.wav")]), \
-             patch.object(reel.narration,"fit") as fit, patch.object(reel,"probe",side_effect=[
+             patch.object(reel.narration,"run_command") as fit, patch.object(reel,"probe",side_effect=[
                 {"streams":[{"codec_type":"audio","duration":length}]} for length in (1.5,2.5)]):
             output = reel.compile_scenes(settings,scenes,[],Path("."),None,Path("."))
             fit.assert_not_called()

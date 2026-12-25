@@ -459,11 +459,13 @@ class VoicePreview(BaseModel):
     text: str = Field(min_length=1,max_length=240)
     language: Literal["pl-PL","en-US"]
     speech: reel.narration.Voice
+    audition: StrictBool = False
 
 
 @app.get("/api/reel/voices")
 def reel_voices():
-    return {"piper":bool(reel.narration.piper_runtime()),"windows":os.name=="nt"}
+    voices = [v for v in ("gosia","darkman") if reel.narration.piper_runtime(v)]
+    return {"piper":bool(voices),"piperVoices":voices,"mms":bool(reel.narration.mms_runtime()),"windows":os.name=="nt"}
 
 
 @app.post("/api/reel/voice-preview")
@@ -471,6 +473,8 @@ def voice_preview(request: VoicePreview):
     try:
         with tempfile.TemporaryDirectory(dir=DATA) as temporary:
             path, = reel.narration.synthesize(Path(temporary),[request.text],request.language,request.speech)
+            if request.audition:
+                path = reel.narration.audition(path)
             return Response(path.read_bytes(),media_type="audio/wav")
     except (ValueError,RuntimeError,OSError) as exc:
         raise HTTPException(422,str(exc)) from exc
