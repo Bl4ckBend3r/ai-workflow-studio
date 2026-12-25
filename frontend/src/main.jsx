@@ -320,10 +320,19 @@ function Approval({run,decision}){
  return <div className="approval-actions">
   {takes.length?<><strong>Odsłuchaj każdą scenę przed akceptacją</strong><pre>{step.result.text}</pre>
     {takes.map((file,i)=><label key={file.id}>Scena {i+1} {heard.includes(file.id)&&'· odsłuchano'}
-      <audio controls src={file.url} onEnded={()=>setHeard(old=>[...old,file.id])}/></label>)}</>:<Review run={run}/>}
+      <audio controls src={file.url} onEnded={()=>setHeard(old=>[...old,file.id])}/>
+      {file.metadata.speechCheck&&<SpeechCheck report={file.metadata.speechCheck}/>}</label>)}</>:<Review run={run}/>}
   <button className="primary" disabled={!ready} onClick={()=>decision(true)}>Zatwierdź</button>
   <button className="secondary" onClick={()=>decision(false)}>Odrzuć</button>
  </div>
+}
+function SpeechCheck({report}){
+ const note={recovered:'Odzyskano z końcówki',silentTail:'Brak wykrytej mowy na końcu',
+   unverified:'Sprawdź odsłuchem',complete:'Pełne pokrycie czasowe'}[report.status]
+ return <span className="subtle">{Math.round(report.coverage*100)}% · {note}
+   {report.missing.length>0&&' · '+report.missing.join(', ')}
+   {report.extra.length>0&&' · Dodatkowe słowa '+report.extra.join(' ')}
+   <br/>Whisper · {report.transcript}</span>
 }
 function History({runs,action,regenerate,busy}){
  return <section className="page"><h1>Historia</h1><Resources runs={runs} api={api}/>{!runs.length&&<p>Brak uruchomień</p>}

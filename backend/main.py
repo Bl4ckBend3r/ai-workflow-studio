@@ -859,6 +859,13 @@ def voice_step(folder,received,data):
     folder.mkdir(parents=True,exist_ok=True)
     board = reel.read_json(reel.local_asset(DATA,sources[0]))
     timed, files = animation.recordings(DATA,folder,board,animation.Voice.model_validate(data.get("voice",{})))
+    from backend import word_captions
+    checks = [dict(layers=[dict(role="voice",path=path)],
+                   captions=[dict(start=0,end=meta["duration"],text=scene["narration"])])
+              for (path,_,meta),scene in zip(files,timed["scenes"])]
+    word_captions.transcribe(checks,folder/"sound.wav",DATA/"cache"/"word-captions")
+    for (_,_,meta),check in zip(files,checks):
+        meta["speechCheck"] = check["speechCheck"]
     (folder/"storyboard.json").write_text(json.dumps(timed,ensure_ascii=False),encoding="utf-8")
     return dict(filename="storyboard.json",text="\n".join(s["narration"] for s in timed["scenes"]),
                 note=f"Odsłuch · {timed['duration']:g} s z pauzami"),files

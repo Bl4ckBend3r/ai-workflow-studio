@@ -1,5 +1,39 @@
 import React,{useEffect,useState} from 'react'
 
+const presetKey='studio.voicePresets.v1'
+const styles={calm:'Spokojny',natural:'Naturalny',expressive:'Ekspresyjny'}
+
+function Presets({value,change}){
+  const [saved,setSaved]=useState(()=>{
+    try {return JSON.parse(localStorage.getItem(presetKey)||'[]')}catch{return []}
+  })
+  const [name,setName]=useState('')
+  const [error,setError]=useState('')
+  function persist(next){
+    try{localStorage.setItem(presetKey,JSON.stringify(next));setSaved(next);setError('')}
+    catch{setError('Nie można zapisać ustawień głosu w przeglądarce.')}
+  }
+  return <>
+    <label>Presety głosu<select value="" onChange={e=>{
+      const preset=saved.find(item=>item.name===e.target.value)
+      if(preset){change({...value,...preset.settings});setName(preset.name)}
+      else if(styles[e.target.value])change({...value,style:e.target.value,pause:.25})
+    }}>
+      <option value="">Wybierz preset</option>
+      {Object.entries(styles).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+      {saved.map(item=><option key={item.name} value={item.name}>{item.name}</option>)}
+    </select></label>
+    <label>Nazwa presetu<input maxLength={40} value={name} onChange={e=>setName(e.target.value)}/></label>
+    <button type="button" className="secondary" disabled={!name.trim()||!!styles[name.trim()]} onClick={()=>{
+      const {style,pause,pronunciation}=value
+      persist([...saved.filter(item=>item.name!==name.trim()),{name:name.trim(),settings:{style,pause,pronunciation}}])
+    }}>Zapisz preset</button>
+    {saved.some(item=>item.name===name.trim())&&<button type="button" className="quiet"
+      onClick={()=>persist(saved.filter(item=>item.name!==name.trim()))}>Usuń preset</button>}
+    {error&&<p role="alert">{error}</p>}
+  </>
+}
+
 export default function VoiceFields({language,value,change,explicit=false}) {
   const [available,setAvailable]=useState({})
   const [sample,setSample]=useState('')
@@ -39,6 +73,7 @@ export default function VoiceFields({language,value,change,explicit=false}) {
       <select value={value.piperVoice??'gosia'} onChange={e=>update('piperVoice',e.target.value)}>
         {(available.piperVoices??['gosia']).map(name=><option key={name} value={name}>{name==='gosia'?'Gosia':'Darkman'}</option>)}
       </select></label>}
+    {value.provider==='chatterbox'&&<Presets value={value} change={next=>{setSample('');change(next)}}/>}
     {value.provider==='mms'&&<label>Urządzenie<select value={value.device??'auto'} onChange={e=>update('device',e.target.value)}>
       <option value="auto">Automatycznie · GPU lub CPU</option><option value="gpu">CUDA</option><option value="cpu">CPU</option>
     </select></label>}

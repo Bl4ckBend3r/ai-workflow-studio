@@ -3,9 +3,41 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from backend import animation, narration, reel, reel_audio, word_captions
+from backend.chatterbox_worker import phrases, trim_tail
 
 
 class WordCaptionsTests(unittest.TestCase):
+    def test_tail_recovery_uses_observed_coordinates(self):
+        words = [dict(text="się",start=1.5,end=2),dict(text="pomyłka",start=2.2,end=2.8)]
+        retry = [dict(text="zapylanie.",start=1.35,end=1.92)]
+        recovered = word_captions.recover(["się","zapylanie."],words,retry,.8,3)
+        self.assertEqual(recovered,["zapylanie."])
+        self.assertEqual((words[-1]["start"],words[-1]["end"]),(2.15,2.72))
+        report = word_captions.report("się zapylanie.",words,3,True,recovered)
+        self.assertEqual(report["status"],"recovered")
+        self.assertEqual(report["coverage"],1)
+        self.assertTrue(report["timingValid"])
+
+    def test_no_speech_or_unverified_speech(self):
+        words = [dict(text="się",start=1.5,end=2)]
+        for signal,status in [(False,"silentTail"),(True,"unverified")]:
+            report = word_captions.report("się zapylanie.",words,3,signal,[])
+            self.assertEqual(report["status"],status)
+            self.assertEqual(report["coverage"],.5)
+        self.assertEqual(word_captions.recover(["się","zapylanie."],words,
+                         [dict(text="zapylanie.",start=1,end=2.2)],.8,3),[])
+        self.assertEqual(len(words),1)
+
+    def test_trim_only_long_silent_tail(self):
+        import numpy as np
+        samples = np.zeros(2000)
+        samples[100:500] = .2
+        samples[1150:1200] = .001
+        result = trim_tail(samples,1000)
+        self.assertEqual(len(result),1380)
+        self.assertTrue(np.array_equal(result,samples[:1380]))
+        self.assertEqual(len(trim_tail(samples[:1300],1000)),1300)
+        self.assertEqual(phrases("Np. pszczoła. Tak!"),["Np. pszczoła.","Tak!"])
     def test_only_active_word_and_gaps(self):
         cue = dict(text="Żółć, ćma i liść.",start=0,end=2)
         words = [dict(text=t,start=i*.5,end=i*.5+.35) for i,t in enumerate(("żółć","ćma","i","liść"))]

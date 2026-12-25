@@ -3,7 +3,36 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
+
+
+PROSODY = {
+    "calm": (.34,.65,.55),
+    "natural": (.5,.75,.5),
+    "expressive": (.78,.82,.4),
+}
+
+
+def trim_tail(samples, rate):
+    """Keep 180 ms beyond the last audible block, including weak consonants."""
+    import numpy as np
+    step = max(1,rate//100)
+    if samples.size<step or not np.isfinite(samples).all():
+        raise ValueError("Niepoprawne próbki Chatterbox.")
+    blocks = np.pad(samples,(0,-samples.size%step)).reshape(-1,step)
+    audible = np.flatnonzero((np.max(np.abs(blocks),axis=1)>.0015) |
+                             (np.mean(blocks**2,axis=1)>.0004**2))
+    if not audible.size:
+        raise ValueError("Chatterbox zwrócił ciszę.")
+    end = int(audible[-1]+1)*step
+    return samples[:end+round(.18*rate)] if samples.size-end>rate*.35 else samples
+
+
+def phrases(line):
+    # Keep Polish abbreviations, decimal points and the punctuation that guides prosody.
+    text = unicodedata.normalize("NFC"," ".join(line.split()))
+    return re.split(r"(?<!np\.)(?<!dr\.)(?<!itd\.)(?<!itp\.)(?<=[.!?…])\s+",text,flags=re.I)
 
 
 def main():
@@ -20,22 +49,20 @@ def main():
     torch.manual_seed(42)
     start = time.monotonic()
     model = ChatterboxMultilingualTTS.from_local(home/"model","cuda",t3_model="v3")
-    expression,temperature = {"natural":(.5,.75),"calm":(.32,.65),"expressive":(.72,.85)}[payload["style"]]
+    expression,temperature,cfg = PROSODY[payload["style"]]
     reference = payload["reference"]
     if reference:
         model.prepare_conditionals(reference,exaggeration=expression)
     durations = []
     for i,line in enumerate(payload["lines"]):
-        parts = re.split(r"(?<=[.!?])\s+",line.strip())
+        parts = phrases(line)
         clips = []
         for part in parts:
             if clips:
                 clips.append(np.zeros(round(payload["pause"]*model.sr),dtype=np.float32))
-            samples = model.generate(part,language_id="pl",cfg_weight=.5,exaggeration=expression,
+            samples = model.generate(part,language_id="pl",cfg_weight=cfg,exaggeration=expression,
                                      temperature=temperature).cpu().numpy().reshape(-1)
-            if not np.isfinite(samples).all() or not samples.size:
-                raise ValueError("Niepoprawne próbki Chatterbox.")
-            clips.append(samples)
+            clips.append(trim_tail(samples,model.sr))
         wav = np.concatenate(clips)
         soundfile.write(f"scene-{i:02}.wav",wav,model.sr,subtype="PCM_16")
         durations.append(len(wav)/model.sr)

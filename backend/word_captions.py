@@ -4,6 +4,8 @@ import json
 import hashlib
 import tempfile
 import unicodedata
+import wave
+from array import array
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -16,8 +18,7 @@ def normalize(word):
     return re.sub(r"[^\w]","",word)
 
 
-def align(cue, observed):
-    tokens = cue["text"].split()
+def matched_words(tokens, observed):
     spoken = [w for w in observed if normalize(w["text"])]
     matcher = SequenceMatcher(None,[normalize(t) for t in tokens],
                               [normalize(w["text"]) for w in spoken],autojunk=False)
@@ -27,6 +28,12 @@ def align(cue, observed):
             for i,j in zip(range(a,b),range(c,d)):
                 if tag=="equal" or SequenceMatcher(None,normalize(tokens[i]),normalize(spoken[j]["text"])).ratio()>=.65:
                     timed[i] = spoken[j]
+    return timed
+
+
+def align(cue, observed):
+    tokens = cue["text"].split()
+    timed = matched_words(tokens,observed)
     if not timed:
         raise ValueError("Whisper nie rozpoznał słów sceny. Sprawdź nagranie i tekst.")
     groups = []
@@ -47,6 +54,68 @@ def align(cue, observed):
         words = [dict(timed[i],text=tokens[i],index=i-a) for i in range(a,b) if i in timed]
         result.append(dict(start=left,end=right,text=" ".join(tokens[a:b]),words=words))
     return result
+
+
+def tail_signal(path, after):
+    """Energy is evidence of sound, never evidence of a particular word."""
+    with wave.open(str(path)) as wav:
+        rate = wav.getframerate()
+        if wav.getsampwidth()!=2:
+            return None
+        wav.setpos(min(wav.getnframes(),max(0,round(after*rate))))
+        data = array("h",wav.readframes(wav.getnframes()-wav.tell()))
+        return sum(abs(value)>260 for value in data) >= rate*wav.getnchannels()*.012
+
+
+def tail_window(take, target, boundary):
+    """A second independent decode, retaining speech context and a quiet right edge."""
+    with wave.open(str(take)) as source, wave.open(str(target),"wb") as out:
+        rate = source.getframerate()
+        start = max(0,round((boundary-.74)*rate))
+        source.setpos(start)
+        out.setparams(source.getparams())
+        out.writeframes(source.readframes(source.getnframes()-start))
+        out.writeframes(bytes(rate*source.getsampwidth()*source.getnchannels()))
+        return start/rate
+
+
+def recover(tokens, words, retry, offset, duration):
+    """Only accept independently recognized words with measured, nonoverlapping times."""
+    matched = matched_words(tokens,words)
+    recovered = []
+    boundary = matched[max(matched)]["end"] if matched else 0
+    for token in tokens[max(matched,default=-1)+1:]:
+        candidate = next((w for w in retry if normalize(w["text"])==normalize(token)
+                          and boundary<=w["start"]+offset<w["end"]+offset<=duration),None)
+        if not candidate:
+            break
+        observed = dict(candidate,start=round(candidate["start"]+offset,4),end=round(candidate["end"]+offset,4))
+        # A cropped decode may replace an overlapping ASR spelling error.
+        words[:] = [w for w in words if w["end"]<=observed["start"]]
+        words.append(observed)
+        boundary = observed["end"]
+        recovered.append(token)
+    return recovered
+
+
+def report(text, words, duration, signal, recovered):
+    tokens = text.split()
+    matched = matched_words(tokens,words)
+    missing = [word for i,word in enumerate(tokens) if i not in matched]
+    extras = [word["text"] for word in words if word not in matched.values()]
+    valid = all(0<=word["start"]<word["end"]<=duration and
+                (not i or words[i-1]["end"]<=word["start"]) for i,word in enumerate(words))
+    if not missing:
+        state = "recovered" if recovered else "complete"
+    elif len(tokens)-1 not in matched and signal is False:
+        state = "silentTail"
+    else:
+        state = "unverified"
+    substitutions = [dict(expected=tokens[i],observed=w["text"]) for i,w in matched.items()
+                     if normalize(tokens[i])!=normalize(w["text"])]
+    return dict(script=text,transcript=" ".join(w["text"] for w in words),substitutions=substitutions,
+                coverage=round(len(matched)/max(1,len(tokens)),4),missing=missing,extra=extras,
+                recovered=recovered,status=state,timingValid=valid)
 
 
 def transcribe(scenes, audio, cache=None):
@@ -83,17 +152,56 @@ def transcribe(scenes, audio, cache=None):
         if requests:
             acceleration.transcribe(binary,requests,model,folder,"gpu")
         transcripts = [parse_words(path) for path in paths]
+        retries = []
+        tails = {}
+        checks = []
+        for i,(scene,take,words) in enumerate(zip(scenes,takes,transcripts)):
+            text = " ".join(cue["text"] for cue in scene["captions"])
+            tokens = text.split()
+            duration = max(cue["end"] for cue in scene["captions"])
+            matched = matched_words(tokens,words)
+            signal = None
+            if tokens and len(tokens)-1 not in matched:
+                boundary = matched[max(matched)]["end"] if matched else 0
+                signal = tail_signal(take,boundary)
+                if signal:
+                    tail = folder/f"tail-{i:02}.wav"
+                    offset = tail_window(take,tail,boundary)
+                    target = targets[i]
+                    saved = target.with_name(target.stem+"-tail-v3.json") if target else None
+                    if saved and saved.is_file():
+                        tails[i] = (saved,offset,None)
+                    else:
+                        retries.append(tail)
+                        tails[i] = (tail.with_suffix(".json"),offset,saved)
+            checks.append((text,duration,signal))
         if cache:
             for path,target,words in zip(paths,targets,transcripts):
                 if path.parent!=folder:
                     continue
                 path.write_text(json.dumps({"words":words},ensure_ascii=False),encoding="utf-8")
                 path.replace(target)
+        if retries:
+            acceleration.transcribe(binary,retries,model,folder,"gpu")
+        for i,(text,duration,signal) in enumerate(checks):
+            recovered = []
+            raw = " ".join(w["text"] for w in transcripts[i])
+            if i in tails:
+                path,offset,saved = tails[i]
+                retry = parse_words(path)
+                recovered = recover(text.split(),transcripts[i],retry,offset,duration)
+                if saved:
+                    path.write_text(json.dumps({"words":retry},ensure_ascii=False),encoding="utf-8")
+                    path.replace(saved)
+            scenes[i]["speechCheck"] = report(text,transcripts[i],duration,signal,recovered)
+            scenes[i]["speechCheck"]["originalTranscript"] = raw
+            if not scenes[i]["speechCheck"]["timingValid"]:
+                raise ValueError("Znaczniki Whisper nachodzą na siebie lub wykraczają poza nagranie.")
     for scene,words in zip(scenes,transcripts):
         cues = []
         for cue in scene["captions"]:
             local = [dict(w,end=min(cue["end"],w["end"])) for w in words if cue["start"]<=w["start"]<cue["end"]]
-            cues.extend(align(cue,local))
+            cues.extend(align(cue,local) if local else [cue])
         scene["captions"] = cues
 
 

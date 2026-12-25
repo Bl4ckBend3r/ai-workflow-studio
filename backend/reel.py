@@ -800,6 +800,8 @@ def render(settings, received, root, folder, *, selected=None):
     if settings.editorial:
         info["qualityReport"]["scope"] = "technical"
         info["qualityReport"]["visualReview"] = "manual"
+    if settings.animation2d:
+        info["qualityReport"]["speechChecks"] = [dict(scene=s["id"],**s["speechCheck"]) for s in compiled]
     info.update(**encoding,cacheHits=hits,scenes=len(compiled),quality="preview" if settings.resolution==360 else "final")
     clips, start = [], 0
     for scene in compiled:
