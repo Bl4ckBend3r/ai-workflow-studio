@@ -614,12 +614,19 @@ User brief follows.\n"""
 
 @app.post("/api/reel/visual-preview")
 def visual_preview(scene: storyboard.Scene, format: Literal["9:16","16:9","1:1"] = "9:16"):
-    visual = visual_engine.resolve(scene.visual or visual_engine.Options(),scene.text,scene.visualPrompt)
+    options = scene.visual or visual_engine.Options()
+    mode = visual_engine.production_mode(dict(scene.model_dump(exclude_none=True),index=1))
+    if mode:
+        options = visual_engine.direct(options,scene.narration,scene.visualPrompt,1,mode)
+    visual = visual_engine.resolve(options,scene.text,scene.visualPrompt)
     if visual.get("renderer") == "ffmpeg":
         raise HTTPException(422,"Podgląd FFmpeg jest dostępny jako klip sceny po renderowaniu")
     duration = scene.duration
     details = dict(duration=duration,camera=visual["camera"],visual=visual,captions=[],
                    layers=[dict(role="text",text=scene.text,start=0,end=duration)])
+    if mode and mode!="hybrid":
+        details.update(productionMode=mode,subject=visual_engine.subject(scene.narration+" "+scene.visualPrompt),
+                       story=scene.narration or scene.text,layers=[])
     width, height = {"9:16":(216,384),"16:9":(272,153),"1:1":(216,216)}[format]
     html = reel_visual.composition(details,width,height,reel_visual.PRESETS["cinematic"],
                                    reel.SubtitleStyle(),preview=True)

@@ -71,7 +71,7 @@ export default function SceneVisualFields({scene, api, change}) {
   const visual = scene.visual
   const bars = visual?.bars || []
   const label = visual ? catalog.templates[visual.template]?.label || 'Automatycznie' : 'Z rolki'
-  const version = JSON.stringify([visual,scene.text,scene.visualPrompt,scene.duration,format])
+  const version = JSON.stringify([visual,scene.text,scene.narration,scene.productionMode,scene.visualPrompt,scene.duration,format])
   const edit = (field,value) => change({...visual,[field]:value})
   const updateBar = (index,field,value) => edit('bars',bars.map((bar,i) => i===index ? {...bar,[field]:value} : bar))
   const updateMotion = (layer,value) => {
@@ -86,7 +86,7 @@ export default function SceneVisualFields({scene, api, change}) {
     setError(''); setLoading(true)
     try {
       const request = {text:scene.text?.trim() || 'Przykładowa scena',duration:Number(scene.duration) || 3,
-        visualPrompt:scene.visualPrompt || '',visual}
+        visualPrompt:scene.visualPrompt || '',narration:scene.narration||'',productionMode:scene.productionMode,visual}
       const result = await api('/api/reel/visual-preview?format='+encodeURIComponent(format),
         {method:'POST',body:JSON.stringify(request)})
       setPreview({...result,version})
@@ -106,6 +106,17 @@ export default function SceneVisualFields({scene, api, change}) {
       {Object.entries(catalog.templates).map(([id,template])=><option key={id} value={id}>{template.label}</option>)}
     </select></label>
     {visual && <>
+      {['2d','motion','whiteboard','3d'].includes(scene.productionMode)&&<>
+        <label>Kompozycja<select value={visual.composition?.process||'auto'} onChange={e=>edit('composition',{...visual.composition,process:e.target.value})}>
+          {Object.entries({auto:'Automatyczna',evaporation:'Parowanie',clouds:'Chmury',rain:'Deszcz',river:'Rzeka',growth:'Kiełkowanie',data:'Wykres'}).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+        </select></label>
+        <label>Oświetlenie<select value={visual.composition?.lighting||'day'} onChange={e=>edit('composition',{...visual.composition,lighting:e.target.value})}>
+          <option value="day">Dzień</option><option value="dawn">Świt</option><option value="evening">Wieczór</option>
+        </select></label>
+        {Object.entries({foreground:'Pierwszy plan',character:'Obserwator'}).map(([key,title])=><label key={key}>
+          <input type="checkbox" checked={visual.composition?.[key]??key==='foreground'}
+            onChange={e=>edit('composition',{...visual.composition,[key]:e.target.checked})}/> {title}</label>)}
+      </>}
       <label>Renderer sceny<select value={visual.renderer || 'classic'} onChange={event=>edit('renderer',event.target.value)}>
         {Object.entries(renderers).map(([key,title])=><option key={key} value={key}>{title}</option>)}
       </select></label>

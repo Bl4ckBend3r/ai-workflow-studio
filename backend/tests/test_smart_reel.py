@@ -10,6 +10,41 @@ from test_workflow import client
 
 
 class SmartReelTests(unittest.TestCase):
+    def test_composition_processes_and_engine_selection(self):
+        steps = [("Woda paruje","evaporation"),("Chmury","clouds"),("Deszcz","rain"),("Rzeka","river")]
+        rows = [dict(text=line,narration=line,duration=2.5,productionMode="hybrid",
+                     visual={"renderer":"remotion" if i==1 else "hyperframes-2",
+                             "composition":{"lighting":"dawn","character":True}})
+                for i,(line,_) in enumerate(steps)]
+        board,clock = storyboard.build(rows,"")
+        with tempfile.TemporaryDirectory() as temporary, patch.object(comfyui,"generate") as generate:
+            root = Path(temporary)
+            board,clock,media = scene_generator.populate(root,"run","scenes",board,[],comfyui.Settings(),"",Mock())
+            generate.assert_not_called()
+            self.assertFalse(media)
+            settings = reel.Settings(editorial=True,showTitles=False)
+            scenes = reel.compile_scenes(settings,reel.timeline(board,clock),[],root,None,root,board["scenes"])
+            self.assertEqual([x["visual"]["composition"]["process"] for x in scenes],[name for _,name in steps])
+            self.assertEqual(scenes[1]["visual"]["renderer"],"remotion")
+            self.assertEqual(sum(s["frames"] for s in scenes),300)
+            html = reel.reel_visual.composition(scenes[0],360,640,reel.reel_visual.PRESETS["cinematic"],settings.captionStyle)
+            self.assertIn("class=\"world\"",html)
+            self.assertIn("function foreground",html)
+            self.assertIn("function cloud",html)
+            self.assertIn("function lake",html)
+
+    def test_data_labels_are_escaped_in_composition_and_preview(self):
+        scene = dict(text="Wykres",duration=3,productionMode="motion",
+                     visual={"bars":[dict(label="</script><script>",value=32)]})
+        result = client.post("/api/reel/visual-preview",json=scene)
+        self.assertEqual(result.status_code,200,result.text[:100])
+        html = result.json()["html"]
+        self.assertNotIn("</script><script>",html)
+        self.assertIn("function chart",html)
+        self.assertIn("32.0",html)
+        scene["visual"]["composition"] = {"process":"arbitrary"}
+        self.assertEqual(client.post("/api/reel/visual-preview",json=scene).status_code,422)
+
     def test_speech_boundaries_preserve_polish_phrases(self):
         from backend import reel_audio
         line = "Gdy ubywa chlorofilu, pojawiają się żółte i pomarańczowe odcienie."

@@ -17,6 +17,8 @@ def render(scene, folder, tools, size, fps, preset, subtitles):
                 motion=visual["motion"],safeZones=visual["safeZones"],
                 reserveCaptions=bool(scene.get("qcCaptionFit") and scene["captions"] and size[1]>size[0]),
                 titles=[layer for layer in scene["layers"] if layer["role"]=="text"])
+    if visual.get("composition"):
+        data["composition"] = visual["composition"]
     if data["options"]["template"]=="product":
         data["productImage"] = next((layer["file"] for layer in scene["layers"]
                                      if layer["role"]=="image" and not layer.get("graphic")),None)

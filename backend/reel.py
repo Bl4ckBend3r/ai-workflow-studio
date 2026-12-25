@@ -393,6 +393,8 @@ def scene_key(scene, settings, versions, known):
     if scene.get("productionMode"):
         config.update(productionMode=scene["productionMode"],subject=scene["subject"],story=scene["story"])
         config["art"] = versions.get("art")
+        if scene.get("visual",{}).get("composition"):
+            config["composition"] = versions.get("composition")
     if "visual" in scene:
         controls = scene["visual"]
         config["visual"] = dict(controls,colors=visual_engine.CATALOG["palettes"][controls["palette"]]["colors"],
@@ -564,7 +566,10 @@ def assemble(folder, clips, scenes, settings, audio, ffmpeg):
     transitions = [scene.get("transition",transition) for scene in scenes[1:]]
     transitions = ["cut" if mode=="match" else mode for mode in transitions]
     base = [ffmpeg,"-v","error","-y"]
-    if all(mode=="cut" for mode in transitions):
+    # Packet concatenation assumes a shared time base. Remotion and HyperFrames
+    # can deliver the same FPS with different clock units.
+    mixed = len({scene.get("renderer") for scene in scenes})>1
+    if not mixed and all(mode=="cut" for mode in transitions):
         (folder/"clips.txt").write_text("".join(f"file '{p.name}'\n" for p in clips), encoding="ascii")
         inputs = ["-f","concat","-safe","1","-i","clips.txt"]
         video_filter, video_map, audio_index = [], ["-map","0:v:0"], 1
@@ -675,6 +680,9 @@ def render(settings, received, root, folder, *, selected=None):
     compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
     if any(scene.get("productionMode") for scene in compiled):
         versions["art"] = fingerprint(Path(scene_art.__file__),{})
+    if any(scene.get("visual",{}).get("composition") for scene in compiled):
+        from backend import scene_composition
+        versions["composition"] = fingerprint(Path(scene_composition.__file__),{})
     if any(scene.get("visual",{}).get("renderer")=="blender" for scene in compiled):
         tools["blender"] = resolve_tool("blender")
         if tools["blender"]:

@@ -9,6 +9,28 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 CATALOG = json.loads(Path(__file__).with_name("visual_catalog.json").read_text(encoding="utf-8"))
 TEMPLATES = CATALOG["templates"]
 ProductionMode = Literal["hybrid","2d","3d","documentary","generative","whiteboard","motion","comic"]
+Process = Literal["auto","evaporation","clouds","rain","river","growth","data"]
+
+
+class Composition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    process: Process = "auto"
+    foreground: bool = True
+    character: bool = False
+    lighting: Literal["day","dawn","evening"] = "day"
+
+
+def process_for(text):
+    for process, pattern in (
+        ("evaporation",r"parow|paruje|pary wodnej|evaporat"),
+        ("clouds",r"chmur|skrapl|condens|cloud"),
+        ("rain",r"deszcz|opad|rainfall|\brain\b"),
+        ("river",r"rzek|river|spływ|strumie"),
+        ("growth",r"kiełk|wzrost roślin|sprout|germinat")
+    ):
+        if re.search(pattern,text.casefold()):
+            return process
+    return None
 
 
 def subject(text):
@@ -31,6 +53,9 @@ def production_mode(scene, media=None):
     if scene.get("visual",{}).get("bars"):
         return "motion"
     text = scene.get("narration","")+" "+scene.get("visualPrompt","")
+    process = process_for(text)
+    if process:
+        return "motion" if process=="river" else "2d"
     if subject(text)=="leaf" and "chlorofil" in text.casefold():
         return "3d"
     if scene.get("index")==2:
@@ -118,6 +143,7 @@ class Options(BaseModel):
     motion: dict[Literal["media", "title", "overlay", "chart", "counter"], Motion] = Field(default_factory=dict)
     counter: Counter | None = None
     treatment: Treatment | None = None
+    composition: Composition | None = None
 
     @field_validator("template","suggestion","easing","camera","overlay","typography","palette","transition")
     @classmethod
@@ -155,11 +181,24 @@ def automatic(text, prompt, bars):
 def direct(options, narration, prompt, index, mode=None):
     """Keep automatic shots on one visual language, with diagrams driven by subject matter."""
     data = options.model_dump(exclude_none=True)
+    if mode in {"2d","motion","whiteboard","3d"}:
+        layout = options.composition or Composition()
+        process = layout.process
+        if process=="auto":
+            process = "data" if options.bars else process_for(narration) or process_for(prompt)
+        if process:
+            data["composition"] = layout.model_copy(update={"process":process}).model_dump()
     if mode and mode!="hybrid":
         data.update(overlay="none",palette="cinema",typography="sans",easing="ease-in-out")
         data["renderer"] = {"3d":"blender","documentary":"ffmpeg","motion":"remotion"}.get(mode,"hyperframes-2")
+        if mode in {"2d","motion","whiteboard"} and options.renderer in {"hyperframes-2","remotion"}:
+            data["renderer"] = options.renderer
         if mode=="3d":
             kind = "chart" if options.bars else subject(narration+" "+prompt) or "product"
+            if process in {"evaporation","clouds","rain","river"}:
+                kind = "water"
+            elif process=="growth":
+                kind = "leaf"
             data["blender"] = dict(template=kind,camera="orbit",samples=1)
         if mode=="motion" and options.bars:
             data.update(template="animated-infographics",overlay="bars")
@@ -198,6 +237,8 @@ def resolve(options, text, prompt=""):
     controls = {key:getattr(options,key) or TEMPLATES[template][key] for key in
                 ("easing","camera","overlay","typography","palette","transition")}
     visual = dict(template=template,bars=[bar.model_dump() for bar in options.bars],**controls)
+    if options.composition and options.composition.process!="auto":
+        visual["composition"] = options.composition.model_dump()
     structured = template in {"animated-infographics", "kinetic-typography", "educational-explainer",
                               "modern-motion-graphics", "product-showcase"}
     if options.renderer == "ffmpeg":

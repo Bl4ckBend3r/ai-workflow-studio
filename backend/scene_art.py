@@ -13,6 +13,9 @@ def compose(scene):
     mode = scene.get("productionMode")
     if mode not in {"2d","whiteboard","motion","comic","3d"}:
         return "","",""
+    if scene.get("visual",{}).get("composition"):
+        from backend import scene_composition
+        return scene_composition.compose(scene)
     words = keywords(scene["story"])
     subject = scene["subject"]
     if mode=="comic":

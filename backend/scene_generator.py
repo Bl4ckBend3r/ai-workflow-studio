@@ -114,6 +114,8 @@ def populate(root, run_id, node, board, inputs, settings, style, notify, selecte
             mode = visual_engine.production_mode(entry)
             if not source and mode in {"2d","whiteboard","motion","3d"}:
                 if mode=="3d" and not (entry.get("visual",{}).get("bars") or
+                         entry.get("visual",{}).get("composition",{}).get("process") not in {None,"auto","data"} or
+                         visual_engine.process_for(entry.get("narration","")+" "+entry.get("visualPrompt","")) or
                          visual_engine.subject(entry.get("narration","")+" "+entry.get("visualPrompt",""))):
                     raise ValueError("Wybierz obiekt 3D (liść, planeta, książka, kropla, słońce), wykres lub obraz produktu.")
                 notify(entry,"procedural")

@@ -115,6 +115,41 @@ def leaf_diagram(width, height, frames):
             line([(0,-.15+.13*abs(z),z),(side*edge*.5,-.105,(tip+z)/2),(side*edge,-.022,tip)],.009)
 
 
+def water_landscape(layout, width, height, frames):
+    """A miniature landscape with independently animated water and cloud meshes."""
+    process = layout["process"]
+    blue,green,cloud = material("#288cb5",0),material("#4d8860",0),material("#d7e8ee",0)
+    def sphere(location, scale, surface):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=12,location=location)
+        obj = bpy.context.object
+        obj.scale = scale
+        obj.data.materials.append(surface)
+        for face in obj.data.polygons:
+            face.use_smooth = True
+        return obj
+    sphere((0,0,-height*.18),(width*.53,1,.28),blue)
+    for i in range(5):
+        x = (i-2)*width*.24
+        bpy.ops.mesh.primitive_cone_add(vertices=8,radius1=width*.22,depth=height*(.18+i%2*.08),
+                                       location=(x,1,-height*.07))
+        bpy.context.object.data.materials.append(green)
+    for i in range(5):
+        cloudlet = sphere(((i-2)*width*.1,0,height*.22),(width*.13,.5,.5+i%2*.18),cloud)
+        for frame,phase in ((1,0),(frames,1)):
+            cloudlet.location.x = (i-2)*width*.1+phase*.28
+            cloudlet.keyframe_insert(data_path="location",frame=frame)
+    for i in range(10):
+        droplet = sphere(((i-5)*width*.054,-.7,0),(.07,.07,.13),blue)
+        for frame,phase in ((1,0),(frames,1)):
+            q = (phase+i/10)
+            if process=="river":
+                droplet.location.x = width*(q*.4-.4)
+                droplet.location.z = -height*.18
+            else:
+                droplet.location.z = height*((.18-q*.2) if process=="rain" else (-.15+q*.17))
+            droplet.keyframe_insert(data_path="location",frame=frame)
+
+
 def build(data):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -178,7 +213,10 @@ def build(data):
         for frame,hidden in ((first-1,True),(first,False),(last+1,True)):
             obj.hide_render = hidden
             obj.keyframe_insert(data_path="hide_render",frame=frame)
-    if kind=="product":
+    if kind=="water" and data.get("composition"):
+        water_landscape(data["composition"],width,height,frames)
+        scene.cycles.use_denoising = True
+    elif kind=="product":
         bpy.ops.mesh.primitive_cube_add()
         obj = bpy.context.object
         if data.get("productImage"):

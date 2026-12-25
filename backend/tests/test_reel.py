@@ -151,6 +151,23 @@ class ReelTests(unittest.TestCase):
         self.assertEqual(second["layers"][0]["text"],"Niebo")
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Brak FFmpeg lub FFprobe")
+    def test_mixed_renderer_cut_normalizes_time_bases(self):
+        import tempfile
+        ffmpeg,ffprobe = shutil.which("ffmpeg"),shutil.which("ffprobe")
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            folder = Path(temp)
+            settings = reel.Settings(format="1:1",resolution=360,fps=24,editorial=True,transition="cut")
+            scenes = [dict(duration=1,frames=24,renderer=name,captions=[]) for name in ("classic","remotion")]
+            clips = []
+            for i,base in enumerate((12288,90000)):
+                clip = folder/f"test-{i}.mp4"
+                subprocess.run([ffmpeg,"-v","error","-y","-f","lavfi","-i","color=blue:s=360x360:r=24:d=1",
+                                "-video_track_timescale",str(base),str(clip)],check=True,timeout=30)
+                clips.append(clip)
+            reel.assemble(folder,clips,scenes,settings,None,ffmpeg)
+            reel.verify_video(folder/"video.mp4",ffprobe,settings,2,False)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Brak FFmpeg lub FFprobe")
     def test_all_transitions_keep_duration(self):
         import tempfile
         ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
