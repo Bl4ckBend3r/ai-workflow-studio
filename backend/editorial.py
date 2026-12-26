@@ -139,7 +139,7 @@ Zwróć wyłącznie JSON, bez komentarzy i bez dodatkowych kluczy:
 "stagger":0.14,"layers":[{{"kind":"","text":"","asset":null,"value":null,"unit":"","x":0,"y":0,"w":30,"h":20,
 "color":"accent","depth":1,"rotate":0,"enter":"auto","exit":"auto","at":0.1,"anchor":null}}]}}}}]}}
 Dokładnie {count} scen; każda ma inny układ i ruch. Cała narracja to najwyżej {words} słów, bo rolka trwa {duration} s.
-Narracja po polsku, 6-12 słów na scenę, naturalne zdania. highlight: 1-3 pojedyncze słowa wypowiadane w tej scenie.
+Narracja po polsku, 6-12 słów na scenę, naturalne zdania. Unikaj jednoliterowych słów (w, z, i, a, o, u), bo utrudniają synchronizację napisów. highlight: 1-3 pojedyncze słowa wypowiadane w tej scenie.
 style: {options['styles']}. palette (wspólna dla rolki): {options['palettes']}. camera: {options['cameras']}.
 mood (jak w scenie 1): {options['moods']}. transition: {options['transitions']}.
 kind: {options['kinds']}. enter: {options['enters']}. exit: {options['exits']}.
