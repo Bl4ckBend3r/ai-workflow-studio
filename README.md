@@ -170,6 +170,8 @@ Style: Editorial Animation, Kinetic Typography, Animated Collage, Parallax, Moti
 
 Rolka trwa dokładnie 30 s (720 klatek, 24 FPS, 1080 × 1920, H.264 + AAC). Za długą narrację syntezator raz przyspiesza (do 1,25×) bez ucinania. Gdy to nie wystarcza, krok kończy się prośbą o skrócenie tekstu. Muzyka i efekty (szum przejść, akcenty na wyróżnionych słowach) powstają lokalnie w FFmpeg, chyba że workflow ma własną muzykę. Mikser wycisza muzykę pod lektorem. Quality Gate blokuje eksport bez kompozycji, materiałów, narracji, muzyki, pełnej synchronizacji słów lub 720 klatek. Po renderze FFprobe sprawdza wynik i usuwa niezgodny plik. Raport trafia do `quality-report.json` (`editorial`).
 
+Lektor szablonu to Chatterbox V3 z opcją **Akcent: Polski wzorzec**. Domyślny wzorzec Chatterbox jest anglojęzyczny i przenosi angielski akcent. Polski wzorzec powstaje raz lokalnie z głosu Piper Darkman (`studio-data/chatterbox-v3/reference/darkman-v1.wav`), a synteza z nim używa niskiego CFG (0,3). Wymaga zainstalowanego Piper Darkman.
+
 ## Ograniczenia
 
 - Renderery wideo nie korzystają jeszcze z osi czasu storyboardu. HyperFrames dzieli czas po równo. Zaimportowane obrazy i audio można przekazać i pobrać, a Montaż łączy tylko wideo. Kopie zaimportowanych plików nie są automatycznie usuwane. Eksport JSON nie zawiera mediów.

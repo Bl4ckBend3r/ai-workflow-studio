@@ -141,6 +141,7 @@
           "speech": {
             "provider": "chatterbox",
             "style": "expressive",
+            "accent": "polish",
             "speed": 1,
             "pause": 0.25,
             "pronunciation": {}

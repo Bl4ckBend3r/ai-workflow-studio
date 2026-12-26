@@ -90,6 +90,38 @@ class WordCaptionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Chatterbox"):
                 narration.provider(voice,"pl-PL")
 
+    def test_drawled_takes_and_leading_silence(self):
+        import numpy as np
+        from backend.chatterbox_worker import drawled, trim_head
+        text = "Enzymy rozkładają cukry i nektar się zmienia."
+        self.assertTrue(drawled(np.zeros(24000*7),24000,text))
+        self.assertFalse(drawled(np.zeros(24000*3),24000,text))
+        audio = np.concatenate([np.zeros(12000),np.full(2400,.2)])
+        self.assertEqual(len(trim_head(audio,24000)),2400+round(.06*24000))
+
+    def test_polish_accent_uses_local_prompt_without_cfg(self):
+        import json, tempfile
+        from backend import chatterbox, chatterbox_worker
+        self.assertEqual({cfg for _,_,cfg in chatterbox_worker.POLISH.values()},{.3})
+        with tempfile.TemporaryDirectory() as tmp:
+            home, folder = Path(tmp)/"cbx", Path(tmp)/"run"
+            def piper(work,lines,culture,voice):
+                self.assertEqual((voice.provider,voice.piperVoice,lines),("piper","darkman",[chatterbox.REFERENCE_TEXT]))
+                work.mkdir(parents=True); (work/"ref.wav").write_bytes(b"RIFF"); return [work/"ref.wav"]
+            sent = {}
+            def worker(args,cwd,stdin,env,timeout):
+                sent.update(json.loads(stdin)); (cwd/"scene-00.wav").write_bytes(b"RIFF")
+            with patch("backend.chatterbox.runtime",return_value=(home,home/"python.exe")), \
+                 patch("backend.narration.piper_runtime",return_value=("piper.exe","m.onnx")), \
+                 patch("backend.narration.synthesize",side_effect=piper) as made, \
+                 patch("backend.chatterbox.run_command",side_effect=worker):
+                voice = narration.Voice(provider="chatterbox",style="expressive",accent="polish")
+                chatterbox.synthesize(folder,["Zdanie."],voice)
+                chatterbox.synthesize(folder,["Zdanie."],voice)
+            self.assertEqual(made.call_count,1)
+            self.assertTrue(sent["polish"])
+            self.assertEqual(Path(sent["reference"]),(home/"reference"/"darkman-v1.wav").resolve())
+
     def test_caption_style_does_not_invalidate_illustration(self):
         scene = dict(illustration={"style":"flat"},variation=1,story="Pszczoła",layers=[],camera="static",
                      captions=[],duration=2)

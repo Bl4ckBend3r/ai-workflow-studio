@@ -20,6 +20,9 @@ class Voice(BaseModel):
     piperVoice: Literal["gosia","darkman"] = "gosia"
     device: Literal["auto","cpu","gpu"] = "auto"
     style: Literal["natural","calm","expressive"] = "natural"
+    # Chatterbox copies the accent of its voice prompt; "polish" swaps the bundled English prompt
+    # for a locally synthesized Polish one and lowers CFG, which removes the English accent.
+    accent: Literal["default","polish"] = "default"
     port: int = Field(default=8880,ge=1,le=65535,strict=True)
     model: str = Field(default="tts-1",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
     speaker: str = Field(default="pl",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")

@@ -74,6 +74,11 @@ export default function VoiceFields({language,value,change,explicit=false}) {
         {(available.piperVoices??['gosia']).map(name=><option key={name} value={name}>{name==='gosia'?'Gosia':'Darkman'}</option>)}
       </select></label>}
     {value.provider==='chatterbox'&&<Presets value={value} change={next=>{setSample('');change(next)}}/>}
+    {value.provider==='chatterbox'&&<label>Akcent
+      <select value={value.accent??'default'} onChange={e=>update('accent',e.target.value)}>
+        <option value="polish">Polski wzorzec · bez angielskiego akcentu</option>
+        <option value="default">Domyślny wzorzec Chatterbox</option>
+      </select></label>}
     {value.provider==='mms'&&<label>Urządzenie<select value={value.device??'auto'} onChange={e=>update('device',e.target.value)}>
       <option value="auto">Automatycznie · GPU lub CPU</option><option value="gpu">CUDA</option><option value="cpu">CPU</option>
     </select></label>}
