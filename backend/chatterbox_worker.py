@@ -42,6 +42,30 @@ def drawled(samples, rate, text):
     return len(samples)/rate > max(1.6,letters/8)
 
 
+def tighten(samples, rate, longest=.3, keep=.16):
+    """Shorten mid-phrase silences (below -38 dBFS) longer than `longest` to `keep` seconds.
+    Sentence pauses are added separately, so any long gap inside a phrase is a sampling artefact."""
+    import numpy as np
+    step = max(1,rate//100)
+    blocks = np.pad(samples,(0,-samples.size%step)).reshape(-1,step)
+    quiet = np.max(np.abs(blocks),axis=1)<.0126
+    parts, start, i = [], 0, 0
+    while i<len(quiet):
+        if quiet[i]:
+            j = i
+            while j<len(quiet) and quiet[j]:
+                j += 1
+            if i>0 and j<len(quiet) and (j-i)*step>longest*rate:
+                half = round(keep*rate/2)
+                parts.append(samples[start:i*step+half])
+                start = j*step-half
+            i = j
+        else:
+            i += 1
+    parts.append(samples[start:])
+    return np.concatenate(parts)
+
+
 def trim_head(samples, rate):
     """Drop leading silence, keeping 60 ms before the first audible block."""
     import numpy as np
@@ -95,7 +119,7 @@ def main():
             for _ in range(3):
                 samples = model.generate(part,language_id=language,cfg_weight=cfg,exaggeration=expression,
                                          temperature=temperature).cpu().numpy().reshape(-1)
-                takes.append(trim_head(trim_tail(samples,model.sr),model.sr))
+                takes.append(tighten(trim_head(trim_tail(samples,model.sr),model.sr),model.sr))
                 if not drawled(takes[-1],model.sr,part):
                     break
             clips.append(min(takes,key=len))

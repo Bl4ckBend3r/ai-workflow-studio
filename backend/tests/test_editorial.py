@@ -192,6 +192,9 @@ class EditorialTests(unittest.TestCase):
         self.assertGreater(synth.call_args.args[3].speed, 1)
         self.assertEqual(timed["duration"], 30)
         self.assertEqual(sum(round(s["duration"]*24) for s in timed["scenes"]), 720)
+        # Continuous narration: every cut follows its take; the spare time closes the reel.
+        self.assertEqual([round(s["duration"]*24) for s in timed["scenes"][:-1]], [111]*5)
+        self.assertEqual(round(timed["scenes"][-1]["duration"]*24), 720-555)
         with patch("backend.narration.synthesize", return_value=tracks), \
                 patch("backend.reel.probe", side_effect=probe([7.0]*6+[6.5]*6)), \
                 self.assertRaisesRegex(ValueError, "Skróć scenariusz"):

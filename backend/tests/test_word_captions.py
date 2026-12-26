@@ -99,6 +99,15 @@ class WordCaptionsTests(unittest.TestCase):
         audio = np.concatenate([np.zeros(12000),np.full(2400,.2)])
         self.assertEqual(len(trim_head(audio,24000)),2400+round(.06*24000))
 
+    def test_long_mid_phrase_pause_is_shortened(self):
+        import numpy as np
+        from backend.chatterbox_worker import tighten
+        tone, rate = np.full(2400,.2), 24000
+        audio = np.concatenate([tone,np.zeros(19200),tone,np.zeros(2400),tone])
+        out = tighten(audio,rate)
+        self.assertAlmostEqual(len(out)/rate,(3*2400+round(.16*rate)+2400)/rate,places=2)
+        self.assertEqual(len(tighten(tone,rate)),2400)
+
     def test_polish_accent_uses_local_prompt_without_cfg(self):
         import json, tempfile
         from backend import chatterbox, chatterbox_worker

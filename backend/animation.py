@@ -146,9 +146,13 @@ def recordings(root, folder, board, voice):
             raise ValueError(f"Narracja trwa {sum(frames)/24:.1f} s przy tempie {voice.speech.speed:g}, a rolka "
                              f"{target/24:g} s. Skróć scenariusz o około {math.ceil(extra*editorial.WORDS_PER_SECOND)} słów.")
     spare = max(0,target-sum(frames))
+    # An editorial reel reads one continuous narration: scenes cut where the next sentence starts,
+    # and the spare time goes to the closing scene instead of silences at every cut.
+    continuous = any((s.get("illustration") or {}).get("style")=="editorial" for s in scenes)
     elapsed = 0
     for i,scene in enumerate(scenes):
-        extra = round((i+1)*spare/len(scenes))-round(i*spare/len(scenes))
+        extra = (spare if i==len(scenes)-1 else 0) if continuous else \
+            round((i+1)*spare/len(scenes))-round(i*spare/len(scenes))
         start = round(elapsed*1000/24)
         elapsed += frames[i]+extra
         scene["duration"] = (round(elapsed*1000/24)-start)/1000
