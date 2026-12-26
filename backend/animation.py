@@ -127,7 +127,7 @@ def recordings(root, folder, board, voice):
     def measure(tracks):
         lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
         frames = [max(12,math.ceil(d*24)) for d in lengths]
-        if voice.speech.provider=="chatterbox" and not voice.asset:
+        if voice.speech.provider in ("chatterbox","xtts") and not voice.asset:
             for i in range(len(frames)-1):
                 frames[i] += round(voice.speech.pause*24)
         return lengths, frames

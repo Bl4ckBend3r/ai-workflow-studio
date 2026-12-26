@@ -48,7 +48,7 @@ export default function VoiceFields({language,value,change,explicit=false}) {
   const update=(key,v)=>{setSample('');change({...value,[key]:v})}
   const neural=available.piper&&language==='pl-PL'
   const piperVoice=value.piperVoice==='darkman'?'Darkman':'Gosia'
-  const label={local:'Lokalne API',mms:'MMS · polski',windows:'Windows',chatterbox:'Chatterbox V3 · CUDA'}[value.provider]||
+  const label={local:'Lokalne API',mms:'MMS · polski',windows:'Windows',chatterbox:'Chatterbox V3 · CUDA',xtts:'XTTS v2 · CUDA'}[value.provider]||
     (neural?piperVoice+' · Piper':'Windows')
   async function preview(){
     setBusy(true);setError('')
@@ -63,6 +63,7 @@ export default function VoiceFields({language,value,change,explicit=false}) {
   return <details><summary>Lektor · {label}</summary>
     <label>Głos<select value={value.provider} onChange={e=>update('provider',e.target.value)}>
       {!explicit&&<option value="auto">Automatycznie</option>}
+      {explicit&&<option value="xtts" disabled={!available.xtts}>XTTS v2 · polski · CUDA · niekomercyjny{available.xtts?'':' · niedostępny'}</option>}
       {explicit&&<option value="chatterbox" disabled={!available.chatterbox}>Chatterbox V3 · CUDA{available.chatterbox?'':' · niedostępny'}</option>}
       <option value="piper" disabled={!neural}>Piper · CPU{neural?'':' · niedostępny'}</option>
       <option value="mms" disabled={!available.mms||language!=='pl-PL'}>MMS Polish · CUDA / CPU · niekomercyjny{available.mms?'':' · niedostępny'}</option>
@@ -74,6 +75,10 @@ export default function VoiceFields({language,value,change,explicit=false}) {
         {(available.piperVoices??['gosia']).map(name=><option key={name} value={name}>{name==='gosia'?'Gosia':'Darkman'}</option>)}
       </select></label>}
     {value.provider==='chatterbox'&&<Presets value={value} change={next=>{setSample('');change(next)}}/>}
+    {value.provider==='xtts'&&<label>Głos XTTS
+      <select value={value.xttsVoice??'Claribel Dervla'} onChange={e=>update('xttsVoice',e.target.value)}>
+        {(available.xttsVoices??['Claribel Dervla']).map(name=><option key={name}>{name}</option>)}
+      </select></label>}
     {value.provider==='chatterbox'&&<label>Akcent
       <select value={value.accent??'default'} onChange={e=>update('accent',e.target.value)}>
         <option value="polish">Polski wzorzec · bez angielskiego akcentu</option>
@@ -88,7 +93,7 @@ export default function VoiceFields({language,value,change,explicit=false}) {
       <label>Model<input value={value.model??'tts-1'} onChange={e=>update('model',e.target.value)}/></label>
       <label>Głos<input value={value.speaker??'pl'} onChange={e=>update('speaker',e.target.value)}/></label>
     </>}
-    {(['local','mms','chatterbox'].includes(value.provider)||(neural&&value.provider!=='windows'))&&<label>Styl mowy
+    {(['local','mms','chatterbox','xtts'].includes(value.provider)||(neural&&value.provider!=='windows'))&&<label>Styl mowy
       <select value={value.style??'natural'} onChange={e=>update('style',e.target.value)}>
         <option value="natural">Naturalny</option><option value="calm">Spokojny</option>
         <option value="expressive">Ekspresyjny</option>

@@ -6,6 +6,8 @@ Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy mod
 
 ## Reel Production Engine 0.3
 
+**Nowa rolka kodowa** tworzy gotowy graf z lokalnymi komponentami animacji. Wymaga HyperFrames, FFmpeg i skonfigurowanego lektora. [Wybór komponentów, cache i ograniczenia](docs/CODE_VIDEO.md).
+
 W Kreatorze filmów wybierz **Utwórz rolkę 0.3** albo połącz wyjście **Oś czasu** bloku Storyboard z blokiem **Produkcja rolki**. Możesz przeprowadzić połączenie przez blok Akceptacja. Ustaw indywidualne czasy w Storyboardzie. Starsze grafy korzystają z dotychczasowych bloków wideo.
 
 1. Zaimportuj lokalny obraz, klip, audio albo SRT i połącz odpowiedni port z Produkcją rolki. Znaczniki słów można wczytać przez port JSON w postaci `{"words":[{"word":"tekst","start":0.1,"end":0.8}]}` albo połączyć wyjście JSON bloku Transkrypcja.
@@ -170,7 +172,7 @@ Style: Editorial Animation, Kinetic Typography, Animated Collage, Parallax, Moti
 
 Rolka trwa dokładnie 30 s (720 klatek, 24 FPS, 1080 × 1920, H.264 + AAC). Za długą narrację syntezator raz przyspiesza (do 1,25×) bez ucinania. Gdy to nie wystarcza, krok kończy się prośbą o skrócenie tekstu. Muzyka i efekty (szum przejść, akcenty na wyróżnionych słowach) powstają lokalnie w FFmpeg, chyba że workflow ma własną muzykę. Mikser wycisza muzykę pod lektorem. Quality Gate blokuje eksport bez kompozycji, materiałów, narracji, muzyki, pełnej synchronizacji słów lub 720 klatek. Po renderze FFprobe sprawdza wynik i usuwa niezgodny plik. Raport trafia do `quality-report.json` (`editorial`).
 
-Lektor szablonu to Chatterbox V3 z opcją **Akcent: Polski wzorzec**. Domyślny wzorzec Chatterbox jest anglojęzyczny i przenosi angielski akcent. Polski wzorzec powstaje raz lokalnie z głosu Piper Darkman (`studio-data/chatterbox-v3/reference/darkman-v1.wav`), a synteza z nim używa niskiego CFG (0,3). Wymaga zainstalowanego Piper Darkman.
+Lektor szablonu to **XTTS v2** (głos studyjny Claribel Dervla). Model jest uczony na polskim i z wbudowanymi głosami poprawnie wymawia polskie znaki: w teście Whisper 19–20 z 22 słów, wobec 15 dla Piper i 1–3 dla Chatterbox. Chatterbox rozkłada znaki tokenizerem NFKD i źle je czyta. Syntetyczny wzorzec głosu z Piper psuje wymowę także w XTTS, dlatego adapter używa wbudowanych głosów. Środowisko instaluje się osobno w `studio-data/xtts-v2` (coqui-tts 0.29, torch 2.6 CUDA, wagi `coqui/XTTS-v2` na wersji `6c2b0d7` z sumami SHA-256 w `verified.json`). Licencja Coqui Public Model License pozwala tylko na użytek niekomercyjny modelu i nagrań. Instalację blokuje globalny `C:\ProgramData\pip\pip.ini` z indeksem NVIDIA, więc pip uruchamia się z `PIP_CONFIG_FILE=NUL`. Chatterbox zachowuje opcję **Akcent: Polski wzorzec** (wzorzec z Piper Darkman, CFG 0,3).
 
 ## Ograniczenia
 

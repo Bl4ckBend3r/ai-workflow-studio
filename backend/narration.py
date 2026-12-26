@@ -16,13 +16,15 @@ from backend.tool_resolver import data_roots, resolve_tool
 
 class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    provider: Literal["auto","windows","piper","local","mms","chatterbox"] = "auto"
+    provider: Literal["auto","windows","piper","local","mms","chatterbox","xtts"] = "auto"
     piperVoice: Literal["gosia","darkman"] = "gosia"
     device: Literal["auto","cpu","gpu"] = "auto"
     style: Literal["natural","calm","expressive"] = "natural"
     # Chatterbox copies the accent of its voice prompt; "polish" swaps the bundled English prompt
     # for a locally synthesized Polish one and lowers CFG, which removes the English accent.
     accent: Literal["default","polish"] = "default"
+    # XTTS v2 studio voice; its latents ship with the weights (speakers_xtts.pth).
+    xttsVoice: str = Field(default="Claribel Dervla",pattern=r"^[A-Za-z][A-Za-z .'-]{1,40}$")
     port: int = Field(default=8880,ge=1,le=65535,strict=True)
     model: str = Field(default="tts-1",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
     speaker: str = Field(default="pl",pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
@@ -66,6 +68,11 @@ def mms_runtime():
 
 
 def provider(voice, culture):
+    if voice.provider=="xtts":
+        from backend import xtts
+        if culture!="pl-PL" or not xtts.runtime():
+            raise ValueError("XTTS v2 wymaga lokalnych wag i języka polskiego.")
+        return "xtts"
     if voice.provider=="chatterbox":
         from backend import chatterbox
         if culture!="pl-PL" or not chatterbox.runtime():
@@ -144,6 +151,9 @@ def synthesize(folder: Path, lines: list[str], culture: str, voice: Voice | None
         if engine=="chatterbox":
             from backend import chatterbox
             return chatterbox.synthesize(folder,lines,voice,reference)
+        if engine=="xtts":
+            from backend import xtts
+            return xtts.synthesize(folder,lines,voice,reference)
         if engine=="mms":
             python,model = mms_runtime()
             audio = folder/"narration"

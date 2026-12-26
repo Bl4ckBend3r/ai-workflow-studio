@@ -139,9 +139,9 @@
           "alignment": "whisperx",
           "alignmentDevice": "auto",
           "speech": {
-            "provider": "chatterbox",
-            "style": "expressive",
-            "accent": "polish",
+            "provider": "xtts",
+            "xttsVoice": "Claribel Dervla",
+            "style": "natural",
             "speed": 1,
             "pause": 0.25,
             "pronunciation": {}
