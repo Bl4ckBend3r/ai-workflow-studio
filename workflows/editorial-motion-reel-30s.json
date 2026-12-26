@@ -139,9 +139,8 @@
           "alignment": "whisperx",
           "alignmentDevice": "auto",
           "speech": {
-            "provider": "piper",
-            "piperVoice": "darkman",
-            "style": "natural",
+            "provider": "chatterbox",
+            "style": "expressive",
             "speed": 1,
             "pause": 0.25,
             "pronunciation": {}

@@ -15,6 +15,7 @@ test('editorial template keeps the typed 2D pipeline and a 30 s vertical export'
   for(const e of edges)assert.equal(rules.problem(nodes,edges.filter(x=>x!==e),e),null)
   assert.deepEqual([...rules.available(nodes,edges,'mp4')],['video'])
   assert.equal(byId.script.studio.duration,30)
+  assert.deepEqual([byId.take.voice.speech.provider,byId.take.voice.speech.style],['chatterbox','expressive'])
   assert.equal(byId.script.studio.director.consent,false)
   assert.equal(byId.montage.reel.resolution,1080)
   assert.equal(byId.montage.reel.fps,24)
