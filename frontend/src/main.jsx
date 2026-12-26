@@ -369,7 +369,9 @@ function History({runs,action,regenerate,busy}){
  {Object.entries(r.steps).map(([id,s])=><div key={id}><pre>{id} · {stepLabels[s.state]}<br/>{s.result?.text}</pre>
  <SceneProgress step={s} Files={Files} regenerate={scenes=>regenerate(r.id,id,scenes)}
   disabled={busy||['waiting','running','queued'].includes(r.status)}/></div>)}</details>
- {r.status==='waiting'&&<><Review run={r}/><button className="primary" onClick={()=>action(r.id,'decision',{approve:true})}>Zatwierdź {r.waiting_node}</button><button className="secondary" onClick={()=>action(r.id,'decision',{approve:false})}>Odrzuć</button></>}
+ {r.status==='waiting'&&<><Review run={r}/>{(r.steps[r.waiting_node]?.result?.artifacts||[]).some(f=>f.type==='audio'&&f.metadata?.sceneId)
+  ?<Approval key={r.id+r.waiting_node} run={r} decision={(approve,auditioned,corrections)=>action(r.id,'decision',{approve,auditioned,corrections})}/>
+  :<><button className="primary" onClick={()=>action(r.id,'decision',{approve:true})}>Zatwierdź {r.waiting_node}</button><button className="secondary" onClick={()=>action(r.id,'decision',{approve:false})}>Odrzuć</button></>}</>}
  {r.status==='failed'&&<button className="secondary" onClick={()=>action(r.id,'retry')}>Wznów od błędu</button>}
  {['waiting','running','queued'].includes(r.status)&&<button className="secondary" onClick={()=>action(r.id,'cancel')}>Anuluj wykonanie</button>}
  </article>)}</section>
