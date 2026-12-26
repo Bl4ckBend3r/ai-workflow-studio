@@ -10,7 +10,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from backend import acceleration
-from backend.tool_resolver import resolve_tool
+from backend.tool_resolver import resolve_tool, tool_environment
+from backend.processes import run_command
 
 
 def normalize(word):
@@ -24,10 +25,9 @@ def matched_words(tokens, observed):
                               [normalize(w["text"]) for w in spoken],autojunk=False)
     timed = {}
     for tag,a,b,c,d in matcher.get_opcodes():
-        if tag=="equal" or (tag=="replace" and b-a==d-c):
+        if tag=="equal":
             for i,j in zip(range(a,b),range(c,d)):
-                if tag=="equal" or SequenceMatcher(None,normalize(tokens[i]),normalize(spoken[j]["text"])).ratio()>=.65:
-                    timed[i] = spoken[j]
+                timed[i] = spoken[j]
     return timed
 
 
@@ -111,11 +111,48 @@ def report(text, words, duration, signal, recovered):
         state = "silentTail"
     else:
         state = "unverified"
-    substitutions = [dict(expected=tokens[i],observed=w["text"]) for i,w in matched.items()
-                     if normalize(tokens[i])!=normalize(w["text"])]
+    substitutions = []
+    matcher = SequenceMatcher(None,list(map(normalize,tokens)),[normalize(w["text"]) for w in words],autojunk=False)
+    for tag,a,b,c,d in matcher.get_opcodes():
+        if tag=="replace":
+            substitutions.append(dict(expected=" ".join(tokens[a:b]),observed=" ".join(w["text"] for w in words[c:d])))
     return dict(script=text,transcript=" ".join(w["text"] for w in words),substitutions=substitutions,
                 coverage=round(len(matched)/max(1,len(tokens)),4),missing=missing,extra=extras,
                 recovered=recovered,status=state,timingValid=valid)
+
+
+def require_polish(check):
+    if check.get("language")!="pl" or check.get("confidence",0)<.5:
+        raise ValueError("Odrzucono narrację. Nie potwierdzono języka polskiego.")
+
+
+def require_complete(check):
+    require_polish(check)
+    if (check.get("coverage")!=1 or not check.get("timingValid") or
+            any(check.get(k) for k in ("extra","missing","substitutions","untimed"))):
+        raise ValueError("Odrzucono narrację. Wymagane jest pełne dopasowanie słów i poprawne czasy.")
+
+
+def analyze_takes(binary, model, paths, folder):
+    python = acceleration.whisper_python(binary)
+    if not python:
+        raise ValueError("Brak lokalnego Pythona Whisper.")
+    device,_ = acceleration.whisper_device("gpu",binary,folder)
+    worker = Path(__file__).with_name("polish_whisper.py")
+    run_command([python,"-I",str(worker),str(model),device,*map(str,paths)],folder,
+                timeout=420,env=tool_environment("ffmpeg","ffprobe"))
+
+
+def check_reference(path,folder):
+    binary = resolve_tool("whisper")
+    model = Path.home()/".cache/whisper/base.pt"
+    if not binary or not model.is_file():
+        raise ValueError("Sprawdzenie języka wzorca wymaga lokalnego Whisper CUDA.")
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        local = Path(tmp)/"reference.wav"
+        local.write_bytes(path.read_bytes())
+        analyze_takes(binary,model,[local],local.parent)
+        require_polish(json.loads(local.with_suffix(".json").read_text(encoding="utf-8")))
 
 
 def transcribe(scenes, audio, cache=None):
@@ -139,7 +176,7 @@ def transcribe(scenes, audio, cache=None):
         for i,take in enumerate(takes):
             with take.open("rb") as source:
                 digest = hashlib.file_digest(source,"sha256").hexdigest()
-            key = hashlib.sha256(f"pl-base-v1:{model.stat().st_mtime_ns}:{digest}".encode()).hexdigest()
+            key = hashlib.sha256(f"pl-base-v2:{model.stat().st_mtime_ns}:{digest}".encode()).hexdigest()
             target = cache/(key+".json") if cache else None
             targets.append(target)
             if target and target.is_file():
@@ -150,7 +187,8 @@ def transcribe(scenes, audio, cache=None):
             requests.append(local)
             paths.append(local.with_suffix(".json"))
         if requests:
-            acceleration.transcribe(binary,requests,model,folder,"gpu")
+            analyze_takes(binary,model,requests,folder)
+        metadata = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
         transcripts = [parse_words(path) for path in paths]
         retries = []
         tails = {}
@@ -161,7 +199,7 @@ def transcribe(scenes, audio, cache=None):
             duration = max(cue["end"] for cue in scene["captions"])
             matched = matched_words(tokens,words)
             signal = None
-            if tokens and len(tokens)-1 not in matched:
+            if words and tokens and len(tokens)-1 not in matched:
                 boundary = matched[max(matched)]["end"] if matched else 0
                 signal = tail_signal(take,boundary)
                 if signal:
@@ -179,7 +217,6 @@ def transcribe(scenes, audio, cache=None):
             for path,target,words in zip(paths,targets,transcripts):
                 if path.parent!=folder:
                     continue
-                path.write_text(json.dumps({"words":words},ensure_ascii=False),encoding="utf-8")
                 path.replace(target)
         if retries:
             acceleration.transcribe(binary,retries,model,folder,"gpu")
@@ -195,13 +232,14 @@ def transcribe(scenes, audio, cache=None):
                     path.replace(saved)
             scenes[i]["speechCheck"] = report(text,transcripts[i],duration,signal,recovered)
             scenes[i]["speechCheck"]["originalTranscript"] = raw
-            if not scenes[i]["speechCheck"]["timingValid"]:
-                raise ValueError("Znaczniki Whisper nachodzą na siebie lub wykraczają poza nagranie.")
+            scenes[i]["speechCheck"].update({k:metadata[i][k] for k in ("language","confidence","untimed")})
+            if metadata[i]["language"]!="pl" or metadata[i]["confidence"]<.5:
+                scenes[i]["speechCheck"]["status"] = "language"
     for scene,words in zip(scenes,transcripts):
         cues = []
         for cue in scene["captions"]:
             local = [dict(w,end=min(cue["end"],w["end"])) for w in words if cue["start"]<=w["start"]<cue["end"]]
-            cues.extend(align(cue,local) if local else [cue])
+            cues.extend(align(cue,local) if matched_words(cue["text"].split(),local) else [cue])
         scene["captions"] = cues
 
 

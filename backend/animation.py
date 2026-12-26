@@ -102,6 +102,8 @@ def recordings(root, folder, board, voice):
             length = reel.length_of(media.probe(reference,"wav"),"audio")
             if not 3<=length<=30:
                 raise ValueError("Nagranie referencyjne musi trwać od 3 do 30 sekund.")
+            from backend.word_captions import check_reference
+            check_reference(reference,folder)
         tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
     lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
     frames = [max(12,math.ceil(d*24)) for d in lengths]
@@ -117,6 +119,11 @@ def recordings(root, folder, board, voice):
         scene["duration"] = (round(elapsed*1000/24)-start)/1000
     timed, _ = storyboard.build(scenes,"")
     files = [(p,"audio",dict(sceneId=s["id"],duration=d)) for p,s,d in zip(tracks,scenes,lengths)]
+    if not voice.asset and voice.speech.provider=="chatterbox":
+        import json
+        metrics = json.loads((tracks[0].parent/"metrics.json").read_text(encoding="utf-8"))
+        for _,_,meta in files:
+            meta["voice"] = {key:metrics[key] for key in ("provider","model","language","token","voice","style")}
     return timed, files
 
 

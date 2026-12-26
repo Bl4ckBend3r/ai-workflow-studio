@@ -316,22 +316,29 @@ function Approval({run,decision}){
  const step=run.steps[run.waiting_node]
  const takes=(step?.result?.artifacts||[]).filter(file=>file.type==='audio'&&file.metadata?.sceneId)
  const [heard,setHeard]=useState([])
- const ready=takes.every(file=>heard.includes(file.id))
+ const ready=takes.every(file=>{
+  const c=file.metadata.speechCheck
+  return heard.includes(file.id)&&c?.language==='pl'&&c.confidence>=.5&&c.coverage===1&&c.timingValid&&
+    !c.extra.length&&!c.untimed?.length&&!c.substitutions.length
+ })
  return <div className="approval-actions">
   {takes.length?<><strong>Odsłuchaj każdą scenę przed akceptacją</strong><pre>{step.result.text}</pre>
     {takes.map((file,i)=><label key={file.id}>Scena {i+1} {heard.includes(file.id)&&'· odsłuchano'}
       <audio controls src={file.url} onEnded={()=>setHeard(old=>[...old,file.id])}/>
       {file.metadata.speechCheck&&<SpeechCheck report={file.metadata.speechCheck}/>}</label>)}</>:<Review run={run}/>}
-  <button className="primary" disabled={!ready} onClick={()=>decision(true)}>Zatwierdź</button>
+  {takes.length>0&&<p>Do renderu wymagane są polska narracja, pełne dopasowanie i odsłuch.</p>}
+  <button className="primary" disabled={!ready} onClick={()=>decision(true,heard)}>Zatwierdź</button>
   <button className="secondary" onClick={()=>decision(false)}>Odrzuć</button>
  </div>
 }
 function SpeechCheck({report}){
- const note={recovered:'Odzyskano z końcówki',silentTail:'Brak wykrytej mowy na końcu',
+ const note={recovered:'Odzyskano z końcówki',silentTail:'Brak wykrytej mowy na końcu',language:'Nie potwierdzono polskiego',
    unverified:'Sprawdź odsłuchem',complete:'Pełne pokrycie czasowe'}[report.status]
- return <span className="subtle">{Math.round(report.coverage*100)}% · {note}
+ return <span className="subtle">{report.language?.toUpperCase()} · {Math.round(report.coverage*100)}% · {note}
    {report.missing.length>0&&' · '+report.missing.join(', ')}
    {report.extra.length>0&&' · Dodatkowe słowa '+report.extra.join(' ')}
+   {report.untimed?.length>0&&' · Niepewne '+report.untimed.join(' ')}
+   {report.substitutions?.map((row,i)=><span key={i}><br/>{row.expected} → {row.observed}</span>)}
    <br/>Whisper · {report.transcript}</span>
 }
 function History({runs,action,regenerate,busy}){
@@ -607,7 +614,7 @@ function App(){
    setRun(null);setRunId(next.id);setNotice('')
   }catch(e){setError(e.message)}finally{setBusy(false)}
  }
- async function decision(approve){try{await api(`/api/runs/${runId}/decision`,{method:'POST',body:JSON.stringify({approve})});setNotice(approve?'Etap zaakceptowany.':'Wykonanie odrzucone.');}catch(e){setError(e.message)}}
+ async function decision(approve,auditioned=[]){try{await api(`/api/runs/${runId}/decision`,{method:'POST',body:JSON.stringify({approve,auditioned})});setNotice(approve?'Etap zaakceptowany.':'Wykonanie odrzucone.');}catch(e){setError(e.message)}}
  function exportJSON(){const b=new Blob([JSON.stringify(workflow(),null,2)],{type:'application/json'});const url=URL.createObjectURL(b);const link=document.createElement('a');link.href=url;link.download='workflow.json';link.click();URL.revokeObjectURL(url)}
  async function importJSON(e){const f=e.target.files?.[0];if(!f)return;try{const data=JSON.parse(await f.text());if(!Array.isArray(data.nodes)||!Array.isArray(data.edges)||typeof data.name!=='string')throw Error('Nieprawidłowy plik workflow');if(data.nodes.length>100||data.edges.length>300||data.nodes.some(n=>!kinds[n.data?.kind]||typeof n.id!=='string'||!Number.isFinite(n.position?.x)||!Number.isFinite(n.position?.y)))throw Error('Nieobsługiwane bloki lub nieprawidłowe pozycje');await api('/api/validate',{method:'POST',body:JSON.stringify(data)});setBudget(data.budget||{});resourceId.current=data.resourceId||crypto.randomUUID();const wf=normalize(data);setNodes(wf.nodes);setEdges(wf.edges);setName(data.name);setSelected(wf.nodes[0]?.id);setSavedId(null);setRun(null);setRunId(null);setNotice('Zaimportowano workflow. Zapisz, aby zachować go lokalnie.')}catch(err){setError(err.message)}e.target.value=''}
  return <main className="app"><header className="topbar"><div className="brand"><div className="brand-mark"><Workflow size={25}/></div><div><strong>Workflow Studio</strong><small>LOKALNE STUDIO AI</small></div></div><nav>{Object.entries(pages).map(([k,v])=><button key={k} className={view===k?'active':''} onClick={()=>setView(k)}>{v}</button>)}</nav><div className="local"><span/> Lokalnie <small>0.3.0</small></div></header>

@@ -49,6 +49,10 @@ def main():
     torch.manual_seed(42)
     start = time.monotonic()
     model = ChatterboxMultilingualTTS.from_local(home/"model","cuda",t3_model="v3")
+    language = "pl"
+    language_token = model.tokenizer.tokenizer.token_to_id("[pl]")
+    if language_token is None:
+        raise ValueError("Brak polskiego tokenu Chatterbox.")
     expression,temperature,cfg = PROSODY[payload["style"]]
     reference = payload["reference"]
     if reference:
@@ -60,13 +64,18 @@ def main():
         for part in parts:
             if clips:
                 clips.append(np.zeros(round(payload["pause"]*model.sr),dtype=np.float32))
-            samples = model.generate(part,language_id="pl",cfg_weight=cfg,exaggeration=expression,
+            tokens = model.tokenizer.text_to_tokens(part,language_id=language)
+            if tokens.flatten()[0].item()!=language_token:
+                raise ValueError("Niepoprawny token języka Chatterbox.")
+            samples = model.generate(part,language_id=language,cfg_weight=cfg,exaggeration=expression,
                                      temperature=temperature).cpu().numpy().reshape(-1)
             clips.append(trim_tail(samples,model.sr))
         wav = np.concatenate(clips)
         soundfile.write(f"scene-{i:02}.wav",wav,model.sr,subtype="PCM_16")
         durations.append(len(wav)/model.sr)
     Path("metrics.json").write_text(json.dumps(dict(device=torch.cuda.get_device_name(),
+        provider="chatterbox",model="t3_mtl23ls_v3.safetensors",language=language,token=language_token,
+        voice="authorized-reference" if reference else "conds.pt",style=payload["style"],
         seconds=time.monotonic()-start,peakBytes=torch.cuda.max_memory_reserved(),durations=durations)))
 
 

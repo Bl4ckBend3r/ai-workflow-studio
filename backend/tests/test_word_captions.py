@@ -7,6 +7,20 @@ from backend.chatterbox_worker import phrases, trim_tail
 
 
 class WordCaptionsTests(unittest.TestCase):
+    def test_strict_gate_rejects_bad_language_and_substitutions(self):
+        words = [dict(text="Pszczoła",start=0,end=.4)]
+        check = word_captions.report("Pszczołę",words,1,False,[])
+        self.assertEqual(check["coverage"],0)
+        self.assertEqual(check["substitutions"],[dict(expected="Pszczołę",observed="Pszczoła")])
+        with self.assertRaises(ValueError):
+            word_captions.require_complete(dict(check,language="pl",confidence=.99))
+        good = word_captions.report("Pszczoła!",words,1,False,[])
+        word_captions.require_complete(dict(good,language="pl",confidence=.99))
+        for fields in [dict(language="en"),dict(confidence=.49),dict(untimed=["a"]),
+                       dict(timingValid=False),dict(coverage=24/39)]:
+            with self.assertRaises(ValueError):
+                word_captions.require_complete({**good,"language":"pl","confidence":.99,**fields})
+
     def test_tail_recovery_uses_observed_coordinates(self):
         words = [dict(text="się",start=1.5,end=2),dict(text="pomyłka",start=2.2,end=2.8)]
         retry = [dict(text="zapylanie.",start=1.35,end=1.92)]

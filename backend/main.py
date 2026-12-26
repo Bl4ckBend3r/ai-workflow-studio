@@ -76,6 +76,7 @@ class RunRequest(BaseModel):
 
 class Decision(BaseModel):
     approve: StrictBool
+    auditioned: list[str] = Field(default_factory=list,max_length=60)
 
 class RegenerateScenes(BaseModel):
     scenes: list[str] = Field(min_length=1, max_length=storyboard.MAX_SCENES)
@@ -1338,7 +1339,19 @@ def decide(run_id: str, decision: Decision):
             run.update(status="rejected",finished=time.time())
             checkpoint(run)
             return {"status":"rejected"}
-        gate=run["steps"][run.pop("waiting_node")]
+        gate=run["steps"][run["waiting_node"]]
+        takes = [item for item in gate["result"].get("artifacts",[]) if item["type"]=="audio"
+                 and item.get("metadata",{}).get("sceneId")]
+        if takes:
+            from backend.word_captions import require_complete
+            try:
+                for take in takes:
+                    require_complete(take["metadata"].get("speechCheck",{}))
+            except ValueError as exc:
+                raise HTTPException(422,str(exc)) from exc
+            if {item["id"] for item in takes}!=set(decision.auditioned):
+                raise HTTPException(422,"Odsłuchaj i zatwierdź wszystkie nagrania przed renderem.")
+        run.pop("waiting_node")
         gate["state"]="done"
         gate["result"]["note"]="Zatwierdzono"
         run["position"] += 1; run["status"] = "queued"; checkpoint(run)

@@ -1,5 +1,11 @@
 # STATE – Reel Production Engine 0.3
 
+Kontrola PL · 24/39 to wynik negatywny. Whisper base CUDA wykrył polski w 6/6 poprzednich nagrań przed wymuszeniem języka (0,735–1,000). Chatterbox Multilingual V3, `t3_mtl23ls_v3.safetensors`, głos `conds.pt`, token `[pl]` 717. Sprawdzono SHA-256. Dwie identyczne kwestie · calm 7/11, natural 5/11. Rozbieżności sugerują problemy z wymową lub rozpoznawaniem. Wzorzec głosu wymaga zgody i weryfikacji języka.
+
+Zatwierdzono pobranie [Piper Darkman medium](https://huggingface.co/rhasspy/piper-voices/tree/main/pl/pl_PL/darkman/medium) MIT, dane CC0, 63 228 117 B. Zweryfikowano SHA-256 i identyfikator Git konfiguracji. Próbki `studio-data/polish-check/darkman/narration` · pierwsza 4/5 („pszczoła” zamiast „pszczołę”), druga 6/6, zatwierdzona przez użytkownika. Domyślnego głosu nie zmieniono.
+
+Odsłuch i akceptacja wymagane przez GUI i API. Weryfikacja języka, dokładnego dopasowania słów, dodatkowych wypowiedzi, niepewnych znaczników i granic czasowych przed renderem. Rozbieżności zapisywane jako podejrzenie, bez wymyślonych czasów. 18 testów Python, 1 JS i build przeszły. Bez nowego renderu i zmian animacji.
+
 2D Animation Studio · nowe projekty używają zatwierdzonego Chatterbox PL „Ekspresyjny”, naturalnego tempa i żółtego karaoke. Zachowano wybór Windows w istniejących projektach. Sześć scen zapylania, ruch wiązany z rozpoznanym słowem, przy braku znacznika stosowana jest animacja względna. Cache uwzględnia czas akcji. Próbka `studio-data/animation-30/runs/b1e1a4f3871b4478986183ec8e0041c3/edit2d/video.mp4` · 1080 × 1920, 720 klatek, 30 s H.264 i AAC. HyperFrames i Remotion, bez planera. Po oględzinach zmieniono pierwsze przenikanie na cięcie do zbliżenia, bez ponownego renderu.
 
 QC techniczne bez uwag. W 24/39 słów potwierdzono znaczniki bez nakładania. Cztery z sześciu akcji zsynchronizowano ze słowami. Dwa odczyty Whisper wskazują problemy m.in. z „nektar”, „słupka” i „zapylanie”. Wymowa wymaga odsłuchu. 15 testów Python, 1 JS i build przeszły.

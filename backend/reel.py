@@ -786,6 +786,7 @@ def render(settings, received, root, folder, *, selected=None):
         from backend import animation, word_captions
         word_captions.transcribe(compiled,folder/"sound.wav",root/"cache"/"word-captions")
         for scene in compiled:
+            word_captions.require_complete(scene["speechCheck"])
             animation.synchronize(scene)
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",shots,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking,normalize=settings.editorial)

@@ -6,6 +6,20 @@ from backend import animation, main, reel, storyboard
 
 
 class AnimationTests(unittest.TestCase):
+    def test_api_blocks_unheard_or_incomplete_takes(self):
+        from fastapi import HTTPException
+        check = dict(language="pl",confidence=.99,coverage=1,timingValid=True)
+        audio = dict(id="sample",type="audio",metadata=dict(sceneId="s1",speechCheck=check))
+        run = dict(status="waiting",waiting_node="gate",steps={"gate":{"result":{"artifacts":[audio]}}})
+        with patch.dict(main.RUNS,{"test":run}):
+            with self.assertRaisesRegex(HTTPException,"Odsłuchaj"):
+                main.decide("test",main.Decision(approve=True))
+            check["coverage"]=24/39
+            with self.assertRaisesRegex(HTTPException,"pełne dopasowanie"):
+                main.decide("test",main.Decision(approve=True,auditioned=["sample"]))
+        self.assertEqual(run["waiting_node"],"gate")
+        self.assertEqual(run["status"],"waiting")
+
     def setUp(self):
         self.board, _ = animation.script(animation.Studio(),[dict(text=t) for t in
             ("Wstęp","Podróż","Wniosek")],"Temat",None)
@@ -31,8 +45,11 @@ class AnimationTests(unittest.TestCase):
     def test_natural_audio_and_exact_clock(self):
         tracks = [Path(f"take{i}.wav") for i in range(3)]
         metadata = [dict(streams=[dict(codec_type="audio",duration=d)]) for d in (2.459,3.859,5.124)]
-        with patch("backend.narration.synthesize",return_value=tracks), patch("backend.reel.probe",side_effect=metadata):
+        metrics = '{"provider":"chatterbox","model":"v3","language":"pl","token":717,"voice":"conds.pt","style":"expressive"}'
+        with (patch("backend.narration.synthesize",return_value=tracks),
+              patch("backend.reel.probe",side_effect=metadata),patch.object(Path,"read_text",return_value=metrics)):
             board, files = animation.recordings(Path("."),Path("."),self.board,animation.Voice())
+        self.assertEqual(files[0][2]["voice"]["language"],"pl")
         self.assertEqual(board["duration"],15)
         self.assertEqual([x[0] for x in files],tracks)
         scenes = storyboard.scenes_of(board["scenes"])
