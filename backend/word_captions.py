@@ -159,7 +159,29 @@ def analyze_takes(binary, model, paths, folder, mode="gpu"):
                 timeout=420,env=tool_environment("ffmpeg","ffprobe"))
 
 
+JOINT_SECONDS = 28
+CONFIDENT_OTHER = .8
+
+
+def joint_groups(paths):
+    """Consecutive takes with one WAV format, up to Whisper's 30 s detection window."""
+    groups, seconds, params = [], 0, None
+    for i,path in enumerate(paths):
+        with wave.open(str(path),"rb") as take:
+            length = take.getnframes()/take.getframerate()
+            current = take.getparams()[:3]
+        if not groups or current!=params or seconds+length>JOINT_SECONDS:
+            groups.append([])
+            seconds, params = 0, current
+        groups[-1].append(i)
+        seconds += length
+    return groups
+
+
 def detect_languages(scenes,folder,device="auto"):
+    """Judge the narration language on joined takes. A 2-4 s clip alone is too short for
+    Whisper base: the same Polish voice was reported as Ukrainian at random. A take still
+    fails when it is confidently another language on its own."""
     binary = resolve_tool("whisper")
     model = Path.home()/".cache/whisper/base.pt"
     if not binary or not model.is_file():
@@ -172,10 +194,28 @@ def detect_languages(scenes,folder,device="auto"):
             local.write_bytes(scene["layers"][0]["path"].read_bytes())
             local.with_suffix(".detect").touch()
             paths.append(local)
-        analyze_takes(binary,model,paths,cwd,"cpu" if device=="cpu" else "auto")
-        for scene,path in zip(scenes,paths):
-            result = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-            scene["speechCheck"].update(language=result["language"],confidence=result["confidence"])
+        groups = joint_groups(paths)
+        joints = []
+        for g,members in enumerate(groups):
+            joint = cwd/f"joint-{g:02}.wav"
+            with wave.open(str(joint),"wb") as out:
+                for i in members:
+                    with wave.open(str(paths[i]),"rb") as take:
+                        if i==members[0]:
+                            out.setparams(take.getparams())
+                        out.writeframes(take.readframes(take.getnframes()))
+            joint.with_suffix(".detect").touch()
+            joints.append(joint)
+        analyze_takes(binary,model,paths+joints,cwd,"cpu" if device=="cpu" else "auto")
+        for members,joint in zip(groups,joints):
+            shared = json.loads(joint.with_suffix(".json").read_text(encoding="utf-8"))
+            for i in members:
+                alone = json.loads(paths[i].with_suffix(".json").read_text(encoding="utf-8"))
+                language, confidence = shared["language"], shared["confidence"]
+                if alone["language"]!="pl" and alone["confidence"]>=CONFIDENT_OTHER:
+                    language, confidence = alone["language"], alone["confidence"]
+                scenes[i]["speechCheck"].update(language=language,confidence=confidence,languageScope="joint",
+                                                takeLanguage=alone["language"],takeConfidence=alone["confidence"])
 
 
 def check_reference(path,folder):

@@ -97,3 +97,48 @@ class WordCaptionsTests(unittest.TestCase):
         key = reel.scene_key(scene,settings,{"pipeline":"old"},{})
         settings.captionStyle.activeColor="#aabbcc"
         self.assertEqual(key,reel.scene_key(scene,settings,{"pipeline":"new"},{}))
+
+    def test_language_is_judged_on_joined_takes(self):
+        import json
+        import wave
+
+        def take(path, seconds, rate=22050):
+            with wave.open(str(path), "wb") as out:
+                out.setparams((1, 2, rate, 0, "NONE", ""))
+                out.writeframes(b"\0\0" * int(rate * seconds))
+
+        def run(alone):
+            seen = []
+
+            def analyze(binary, model, paths, folder, mode):
+                for path in paths:
+                    if path.name.startswith("joint"):
+                        with wave.open(str(path), "rb") as joint:
+                            seen.append(round(joint.getnframes() / joint.getframerate(), 2))
+                        result = dict(language="pl", confidence=.97)
+                    else:
+                        result = alone.get(path.name, dict(language="pl", confidence=.9))
+                    path.with_suffix(".json").write_text(json.dumps(result), encoding="utf-8")
+
+            with tempfile.TemporaryDirectory() as temp:
+                folder = Path(temp)
+                (folder / ".cache/whisper").mkdir(parents=True)
+                (folder / ".cache/whisper/base.pt").touch()
+                scenes = []
+                for i, seconds in enumerate((3, 3, 20, 3)):
+                    take(folder / f"in-{i}.wav", seconds)
+                    scenes.append(dict(layers=[dict(path=folder / f"in-{i}.wav")], speechCheck={}))
+                with (patch.object(word_captions, "resolve_tool", return_value="whisper"),
+                      patch.object(word_captions.Path, "home", return_value=folder),
+                      patch.object(word_captions, "analyze_takes", side_effect=analyze)):
+                    word_captions.detect_languages(scenes, folder)
+            return [s["speechCheck"] for s in scenes], seen
+
+        checks, seen = run({"take-01.wav": dict(language="uk", confidence=.55)})
+        self.assertEqual(seen, [26.0, 3.0])
+        self.assertEqual([c["language"] for c in checks], ["pl"] * 4)
+        self.assertEqual((checks[1]["takeLanguage"], checks[1]["confidence"]), ("uk", .97))
+        word_captions.require_polish(checks[1])
+        checks, _ = run({"take-01.wav": dict(language="en", confidence=.85)})
+        with self.assertRaises(ValueError):
+            word_captions.require_polish(checks[1])
