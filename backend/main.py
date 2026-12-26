@@ -6,7 +6,7 @@ from http.client import HTTPException as HTTPClientError
 from backend.tool_resolver import resolve_tool
 from backend.processes import cancel_event, run_command
 from backend import resource_manager as resources
-from backend import animation
+from backend import animation, forced_alignment
 import hashlib
 import html
 import json
@@ -77,6 +77,7 @@ class RunRequest(BaseModel):
 class Decision(BaseModel):
     approve: StrictBool
     auditioned: list[str] = Field(default_factory=list,max_length=60)
+    corrections: dict[str,list[forced_alignment.Correction]] = Field(default_factory=dict,max_length=60)
 
 class RegenerateScenes(BaseModel):
     scenes: list[str] = Field(min_length=1, max_length=storyboard.MAX_SCENES)
@@ -859,12 +860,17 @@ def voice_step(folder,received,data):
         raise ValueError("Wymagany jeden scenariusz.")
     folder.mkdir(parents=True,exist_ok=True)
     board = reel.read_json(reel.local_asset(DATA,sources[0]))
-    timed, files = animation.recordings(DATA,folder,board,animation.Voice.model_validate(data.get("voice",{})))
+    voice = animation.Voice.model_validate(data.get("voice",{}))
+    timed, files = animation.recordings(DATA,folder,board,voice)
     from backend import word_captions
     checks = [dict(layers=[dict(role="voice",path=path)],
                    captions=[dict(start=0,end=meta["duration"],text=scene["narration"])])
               for (path,_,meta),scene in zip(files,timed["scenes"])]
-    word_captions.transcribe(checks,folder/"sound.wav",DATA/"cache"/"word-captions")
+    if voice.alignment=="whisperx":
+        forced_alignment.align(checks,folder,DATA/"cache"/"whisperx",voice.alignmentDevice)
+        word_captions.detect_languages(checks,folder,voice.alignmentDevice)
+    else:
+        word_captions.transcribe(checks,folder/"sound.wav",DATA/"cache"/"word-captions")
     for (_,_,meta),check in zip(files,checks):
         meta["speechCheck"] = check["speechCheck"]
     (folder/"storyboard.json").write_text(json.dumps(timed,ensure_ascii=False),encoding="utf-8")
@@ -1344,13 +1350,22 @@ def decide(run_id: str, decision: Decision):
                  and item.get("metadata",{}).get("sceneId")]
         if takes:
             from backend.word_captions import require_complete
+            approved = []
             try:
                 for take in takes:
-                    require_complete(take["metadata"].get("speechCheck",{}))
+                    meta = take["metadata"]
+                    check = meta.get("speechCheck",{})
+                    if check.get("adapter")=="whisperx":
+                        check = forced_alignment.correct(check,reel.local_asset(DATA,take),meta["duration"],
+                                                         decision.corrections.get(take["id"],[]))
+                    require_complete(check)
+                    approved.append((meta,check))
             except ValueError as exc:
                 raise HTTPException(422,str(exc)) from exc
             if {item["id"] for item in takes}!=set(decision.auditioned):
                 raise HTTPException(422,"Odsłuchaj i zatwierdź wszystkie nagrania przed renderem.")
+            for meta,check in approved:
+                meta["speechCheck"] = check
         run.pop("waiting_node")
         gate["state"]="done"
         gate["result"]["note"]="Zatwierdzono"

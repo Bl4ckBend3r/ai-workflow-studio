@@ -17,7 +17,7 @@ def main():
         _, scores = model.detect_language(mel)
         language = max(scores,key=scores.get)
         result = dict(language=language,confidence=round(scores[language],5),words=[],untimed=[])
-        if language=="pl" and scores[language]>=.5:
+        if language=="pl" and scores[language]>=.5 and not Path(name).with_suffix(".detect").exists():
             context = Path(name).with_suffix(".prompt")
             decoded = model.transcribe(audio,language="pl",word_timestamps=True,temperature=0,
                                        initial_prompt=context.read_text(encoding="utf-8") if context.is_file() else None,

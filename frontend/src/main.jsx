@@ -316,18 +316,34 @@ function Approval({run,decision}){
  const step=run.steps[run.waiting_node]
  const takes=(step?.result?.artifacts||[]).filter(file=>file.type==='audio'&&file.metadata?.sceneId)
  const [heard,setHeard]=useState([])
+ const [edits,setEdits]=useState({})
+ const corrections=Object.fromEntries(takes.map(file=>[file.id,Object.values(edits[file.id]||{})]))
+ function edit(file,index,key,value){
+  setEdits(old=>({...old,[file.id]:{...old[file.id],[index]:{...old[file.id]?.[index],index,[key]:value}}}))
+ }
  const ready=takes.every(file=>{
   const c=file.metadata.speechCheck
-  return heard.includes(file.id)&&c?.language==='pl'&&c.confidence>=.5&&c.coverage===1&&c.timingValid&&
+  const complete=c?.coverage===1||c?.unresolved?.every(w=>{
+   const row=edits[file.id]?.[w.index]
+   return w.reason!=='silence'&&Number.isFinite(row?.start)&&row.start>=0&&row.end>row.start&&row.end<=file.metadata.duration
+  })
+  return heard.includes(file.id)&&c?.language==='pl'&&c.confidence>=.5&&complete&&c.timingValid&&
     !c.extra.length&&!c.untimed?.length&&!c.substitutions.length
  })
  return <div className="approval-actions">
   {takes.length?<><strong>Odsłuchaj każdą scenę przed akceptacją</strong><pre>{step.result.text}</pre>
     {takes.map((file,i)=><label key={file.id}>Scena {i+1} {heard.includes(file.id)&&'· odsłuchano'}
       <audio controls src={file.url} onEnded={()=>setHeard(old=>[...old,file.id])}/>
-      {file.metadata.speechCheck&&<SpeechCheck report={file.metadata.speechCheck}/>}</label>)}</>:<Review run={run}/>}
+      {file.metadata.speechCheck&&<SpeechCheck report={file.metadata.speechCheck}/>}
+      {file.metadata.speechCheck?.unresolved?.map(w=><span key={w.index}>
+       <strong>{w.text}</strong> {w.reason==='silence'?'Brak mowy':<>
+        {['start','end'].map(key=><span key={key}>{key==='start'?'Od':'Do'} (s)
+         <input type="number" min="0" max={file.metadata.duration} step=".01"
+          value={edits[file.id]?.[w.index]?.[key]??''}
+          onChange={e=>edit(file,w.index,key,e.target.valueAsNumber)}/></span>)}</>}
+      </span>)}</label>)}</>:<Review run={run}/>}
   {takes.length>0&&<p>Do renderu wymagane są polska narracja, pełne dopasowanie i odsłuch.</p>}
-  <button className="primary" disabled={!ready} onClick={()=>decision(true,heard)}>Zatwierdź</button>
+  <button className="primary" disabled={!ready} onClick={()=>decision(true,heard,corrections)}>Zatwierdź</button>
   <button className="secondary" onClick={()=>decision(false)}>Odrzuć</button>
  </div>
 }
@@ -339,7 +355,7 @@ function SpeechCheck({report}){
    {report.extra.length>0&&' · Dodatkowe słowa '+report.extra.join(' ')}
    {report.untimed?.length>0&&' · Niepewne '+report.untimed.join(' ')}
    {report.substitutions?.map((row,i)=><span key={i}><br/>{row.expected} → {row.observed}</span>)}
-   <br/>Whisper · {report.transcript}</span>
+   <br/>{report.adapter==='whisperx'?'WhisperX · '+report.device:'Whisper · '+report.transcript}</span>
 }
 function History({runs,action,regenerate,busy}){
  return <section className="page"><h1>Historia</h1><Resources runs={runs} api={api}/>{!runs.length&&<p>Brak uruchomień</p>}
@@ -614,7 +630,7 @@ function App(){
    setRun(null);setRunId(next.id);setNotice('')
   }catch(e){setError(e.message)}finally{setBusy(false)}
  }
- async function decision(approve,auditioned=[]){try{await api(`/api/runs/${runId}/decision`,{method:'POST',body:JSON.stringify({approve,auditioned})});setNotice(approve?'Etap zaakceptowany.':'Wykonanie odrzucone.');}catch(e){setError(e.message)}}
+ async function decision(approve,auditioned=[],corrections={}){try{await api(`/api/runs/${runId}/decision`,{method:'POST',body:JSON.stringify({approve,auditioned,corrections})});setNotice(approve?'Etap zaakceptowany.':'Wykonanie odrzucone.');}catch(e){setError(e.message)}}
  function exportJSON(){const b=new Blob([JSON.stringify(workflow(),null,2)],{type:'application/json'});const url=URL.createObjectURL(b);const link=document.createElement('a');link.href=url;link.download='workflow.json';link.click();URL.revokeObjectURL(url)}
  async function importJSON(e){const f=e.target.files?.[0];if(!f)return;try{const data=JSON.parse(await f.text());if(!Array.isArray(data.nodes)||!Array.isArray(data.edges)||typeof data.name!=='string')throw Error('Nieprawidłowy plik workflow');if(data.nodes.length>100||data.edges.length>300||data.nodes.some(n=>!kinds[n.data?.kind]||typeof n.id!=='string'||!Number.isFinite(n.position?.x)||!Number.isFinite(n.position?.y)))throw Error('Nieobsługiwane bloki lub nieprawidłowe pozycje');await api('/api/validate',{method:'POST',body:JSON.stringify(data)});setBudget(data.budget||{});resourceId.current=data.resourceId||crypto.randomUUID();const wf=normalize(data);setNodes(wf.nodes);setEdges(wf.edges);setName(data.name);setSelected(wf.nodes[0]?.id);setSavedId(null);setRun(null);setRunId(null);setNotice('Zaimportowano workflow. Zapisz, aby zachować go lokalnie.')}catch(err){setError(err.message)}e.target.value=''}
  return <main className="app"><header className="topbar"><div className="brand"><div className="brand-mark"><Workflow size={25}/></div><div><strong>Workflow Studio</strong><small>LOKALNE STUDIO AI</small></div></div><nav>{Object.entries(pages).map(([k,v])=><button key={k} className={view===k?'active':''} onClick={()=>setView(k)}>{v}</button>)}</nav><div className="local"><span/> Lokalnie <small>0.3.0</small></div></header>

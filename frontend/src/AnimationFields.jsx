@@ -68,6 +68,15 @@ export function TakeFields({value,change,disabled,api}){
     }catch(e){setError(e.message)}
   }
   return <fieldset disabled={disabled}>
+    <label>Synchronizacja słów<select value={value.alignment||'whisper'}
+      onChange={e=>change({...value,alignment:e.target.value})}>
+      <option value="whisper">Whisper · rozpoznawanie</option>
+      <option value="whisperx">WhisperX PL · dopasowanie scenariusza</option>
+    </select></label>
+    {value.alignment==='whisperx'&&<label>Urządzenie<select value={value.alignmentDevice||'auto'}
+      onChange={e=>change({...value,alignmentDevice:e.target.value})}>
+      <option value="auto">Automatycznie</option><option value="cuda">CUDA</option><option value="cpu">CPU</option>
+    </select></label>}
     <label>Własne nagranie<input type="file" accept=".wav,.mp3,.ogg,.m4a,.flac" onChange={e=>upload(e.target.files[0])}/></label>
     {value.asset?<><audio controls src={'/api/media/'+value.asset}/>
       <label>Cięcia między scenami (s, oddziel przecinkiem)<input value={cuts} onChange={e=>{

@@ -1,5 +1,7 @@
 # AI Workflow Studio
 
+W 2D Animation Studio blok lektora pozwala wybrać WhisperX PL do wyrównania tekstu z nagraniem. Wymaga osobnego środowiska `studio-data/whisperx-pl` i lokalnego modelu `jonatasgrosman/wav2vec2-large-xlsr-53-polish`. Kontrolę języka wykonuje lokalny Whisper base. Korekty czasu wymagają odsłuchu i nie dotyczą ciszy. Bez środowiska WhisperX dostępny jest dotychczasowy tryb Whisper.
+
 Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy moduł umożliwia planowanie wideo i renderowanie prostych plansz animowanych. Interfejs jest w języku polskim.
 
 ## Reel Production Engine 0.3

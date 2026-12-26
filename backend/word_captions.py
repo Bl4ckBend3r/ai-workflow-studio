@@ -149,14 +149,33 @@ def corroborated(tokens, original, candidate, duration):
     return True
 
 
-def analyze_takes(binary, model, paths, folder):
+def analyze_takes(binary, model, paths, folder, mode="gpu"):
     python = acceleration.whisper_python(binary)
     if not python:
         raise ValueError("Brak lokalnego Pythona Whisper.")
-    device,_ = acceleration.whisper_device("gpu",binary,folder)
+    device,_ = acceleration.whisper_device(mode,binary,folder)
     worker = Path(__file__).with_name("polish_whisper.py")
     run_command([python,"-I",str(worker),str(model),device,*map(str,paths)],folder,
                 timeout=420,env=tool_environment("ffmpeg","ffprobe"))
+
+
+def detect_languages(scenes,folder,device="auto"):
+    binary = resolve_tool("whisper")
+    model = Path.home()/".cache/whisper/base.pt"
+    if not binary or not model.is_file():
+        raise ValueError("Kontrola języka wymaga lokalnego Whisper base.")
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        cwd = Path(temp)
+        paths = []
+        for i,scene in enumerate(scenes):
+            local = cwd/f"take-{i:02}.wav"
+            local.write_bytes(scene["layers"][0]["path"].read_bytes())
+            local.with_suffix(".detect").touch()
+            paths.append(local)
+        analyze_takes(binary,model,paths,cwd,"cpu" if device=="cpu" else "auto")
+        for scene,path in zip(scenes,paths):
+            result = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            scene["speechCheck"].update(language=result["language"],confidence=result["confidence"])
 
 
 def check_reference(path,folder):

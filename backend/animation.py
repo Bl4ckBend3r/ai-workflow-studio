@@ -30,6 +30,8 @@ class Studio(BaseModel):
 
 class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    alignment: Literal["whisper","whisperx"] = "whisper"
+    alignmentDevice: Literal["auto","cpu","cuda"] = "auto"
     speech: narration.Voice = Field(default_factory=lambda:narration.Voice(provider="chatterbox",style="expressive"))
     asset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     referenceAsset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")

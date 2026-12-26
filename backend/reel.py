@@ -784,7 +784,18 @@ def render(settings, received, root, folder, *, selected=None):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
     if settings.animation2d:
         from backend import animation, word_captions
-        word_captions.transcribe(compiled,folder/"sound.wav",root/"cache"/"word-captions")
+        approvals = {item["metadata"]["sceneId"]:item["metadata"]["speechCheck"]
+                     for _,item in received if item["type"]=="audio" and
+                     item.get("metadata",{}).get("speechCheck",{}).get("adapter")=="whisperx"}
+        if approvals:
+            for scene in compiled:
+                check = approvals.get(scene["id"])
+                if not check or len(scene["captions"])!=1 or scene["captions"][0]["text"]!=check["script"]:
+                    raise ValueError("Napisy muszą odpowiadać zatwierdzonej narracji.")
+                scene["speechCheck"] = check
+                scene["captions"] = word_captions.align(scene["captions"][0],check["words"])
+        else:
+            word_captions.transcribe(compiled,folder/"sound.wav",root/"cache"/"word-captions")
         for scene in compiled:
             word_captions.require_complete(scene["speechCheck"])
             animation.synchronize(scene)
