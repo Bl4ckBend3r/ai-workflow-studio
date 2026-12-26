@@ -2,17 +2,20 @@ import React,{useState} from 'react'
 import VoiceFields from './VoiceFields.jsx'
 import {styles} from './animationStudio.mjs'
 
-const actions = {arrive:'Przylot',collect:'Zbieranie pyłku',transfer:'Przeniesienie pyłku',
+const actions = {arrive:'Przylot',nectar:'Nektar',collect:'Zbieranie pyłku',flight:'Lot między kwiatami',
+  transfer:'Przeniesienie pyłku',seed:'Kiełkowanie',
   explore:'Trasa',explain:'Objaśnienie',compare:'Porównanie'}
 
 export function IllustrationFields({value,change,script=false}){
   const options = {action:['Akcja',actions],pose:['Poza',{fly:'Lot',hover:'Zawis',land:'Lądowanie'}],
     expression:['Mimika',{happy:'Radość',focused:'Skupienie',curious:'Ciekawość'}]}
   if(!script)options.style=['Styl',styles]
-  return Object.entries(options).map(([field,[label,items]])=><label key={field}>{label}
+  return <>{Object.entries(options).map(([field,[label,items]])=><label key={field}>{label}
     <select value={value[field]||Object.keys(items)[0]} onChange={e=>change({...value,[field]:e.target.value})}>
       {Object.entries(items).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-    </select></label>)
+    </select></label>)}
+  <label>Słowo uruchamiające ruch<input maxLength={64} value={value.anchor||''}
+    onChange={e=>change({...value,anchor:e.target.value||null})}/></label></>
 }
 
 export function StudioFields({data,change,disabled}){

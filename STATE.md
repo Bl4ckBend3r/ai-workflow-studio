@@ -1,5 +1,9 @@
 # STATE – Reel Production Engine 0.3
 
+2D Animation Studio · nowe projekty używają zatwierdzonego Chatterbox PL „Ekspresyjny”, naturalnego tempa i żółtego karaoke. Zachowano wybór Windows w istniejących projektach. Sześć scen zapylania, ruch wiązany z rozpoznanym słowem, przy braku znacznika stosowana jest animacja względna. Cache uwzględnia czas akcji. Próbka `studio-data/animation-30/runs/b1e1a4f3871b4478986183ec8e0041c3/edit2d/video.mp4` · 1080 × 1920, 720 klatek, 30 s H.264 i AAC. HyperFrames i Remotion, bez planera. Po oględzinach zmieniono pierwsze przenikanie na cięcie do zbliżenia, bez ponownego renderu.
+
+QC techniczne bez uwag. W 24/39 słów potwierdzono znaczniki bez nakładania. Cztery z sześciu akcji zsynchronizowano ze słowami. Dwa odczyty Whisper wskazują problemy m.in. z „nektar”, „słupka” i „zapylanie”. Wymowa wymaga odsłuchu. 15 testów Python, 1 JS i build przeszły.
+
 2D Animation Studio · Chatterbox PL. Presety ekspresji, pauz i wymowy w pamięci przeglądarki. Obcinanie tylko nadmiarowej ciszy po frazach z zapasem 180 ms, bez rozciągania. Trzy próbki z identycznym tekstem, ziarnem 42 i pauzą 250 ms w `studio-data/chatterbox-v3/prosody/<styl>/narration/scene-00.wav`. Whisper CUDA · calm 3,99 s (9/9), natural 4,38 s (8/9), expressive 4,69 s (7/9). To pokrycie czasowe, nie ocena wymowy. Rozbieżności obejmują „pyłek”, „zapylanie” i dodatkowe „TM”. Odsłuch potrzebny do oceny wymowy.
 
 Porównanie z tekstem przed akceptacją głosu. Ponowne rozpoznanie końcówki z kontekstem i cache. W poprzednim nagraniu odzyskano „zapylanie” 3,74–4,22 s. Brak sygnału na końcu odróżniany od nierozstrzygniętego rozpoznania. Brak potwierdzonego czasu oznacza brak podświetlenia. Zweryfikowano kolejność i granice znaczników. 17 testów Python, 1 JS i build przeszły. Bez nowego renderu i zmian animacji.

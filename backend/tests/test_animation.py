@@ -11,11 +11,22 @@ class AnimationTests(unittest.TestCase):
             ("Wstęp","Podróż","Wniosek")],"Temat",None)
 
     def test_explicit_voice_and_approved_script(self):
-        self.assertEqual(animation.Voice().speech.provider,"windows")
+        self.assertEqual(animation.Voice().speech.provider,"chatterbox")
+        self.assertEqual(animation.Voice().speech.style,"expressive")
+        self.assertEqual(animation.Voice(speech={"provider":"windows"}).speech.provider,"windows")
         with self.assertRaises(ValueError):
             animation.Voice(speech={"provider":"auto"})
         with self.assertRaises(ValueError):
             animation.approved([dict(s,narration="inna") for s in self.board["scenes"]],self.board["scenes"])
+
+    def test_visual_cue_uses_observed_word_only(self):
+        scene = dict(illustration={"anchor":"pyłek"},captions=[dict(words=[dict(text="Pyłek,",start=.83)])])
+        animation.synchronize(scene)
+        self.assertEqual(scene["beat"],.83)
+        scene.pop("beat")
+        scene["captions"][0]["words"] = []
+        animation.synchronize(scene)
+        self.assertNotIn("beat",scene)
 
     def test_natural_audio_and_exact_clock(self):
         tracks = [Path(f"take{i}.wav") for i in range(3)]

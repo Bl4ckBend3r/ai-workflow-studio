@@ -15,7 +15,8 @@ Style = Literal["flat","parallax","cartoon","motion","paper","infographic"]
 class Illustration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     style: Style = "flat"
-    action: Literal["arrive","collect","transfer","explore","explain","compare"] = "explore"
+    action: Literal["arrive","nectar","collect","flight","transfer","seed","explore","explain","compare"] = "explore"
+    anchor: str | None = Field(default=None,max_length=64)
     expression: Literal["happy","curious","focused"] = "happy"
     pose: Literal["fly","hover","land"] = "fly"
 
@@ -29,7 +30,7 @@ class Studio(BaseModel):
 
 class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    speech: narration.Voice = Field(default_factory=lambda:narration.Voice(provider="windows"))
+    speech: narration.Voice = Field(default_factory=lambda:narration.Voice(provider="chatterbox",style="expressive"))
     asset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     referenceAsset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     referenceApproved: bool = Field(default=False,strict=True)
@@ -61,6 +62,8 @@ def script(config, entries, topic, plan):
         bars = (entry.get("visual") or {}).get("bars",[])
         visual = dict(renderer="hyperframes-2" if i%2==0 else "remotion",
                       template="cinematic-storytelling",overlay="none",transition="cut",bars=bars)
+        if art.get("anchor") and art["action"]=="seed":
+            visual["transition"]="crossfade"
         if config.style=="infographic" and bars:
             art["action"]="compare"
         elif config.style=="motion":
@@ -129,3 +132,15 @@ def approved(edited, original):
             raise ValueError("Zmień tekst w scenariuszu i ponów odsłuch.")
         result.append(dict(source,**{k:item[k] for k in ("visual","illustration","variation") if k in item}))
     return result
+
+
+def synchronize(scene):
+    """Anchor a visual action to an observed word, without changing speech or caption timing."""
+    from backend.word_captions import normalize
+    anchor = scene["illustration"].get("anchor")
+    if not anchor:
+        return
+    word = next((w for cue in scene["captions"] for w in cue.get("words",[])
+                 if normalize(w["text"])==normalize(anchor)),None)
+    if word:
+        scene["beat"] = round(word["start"],3)

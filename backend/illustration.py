@@ -4,6 +4,7 @@ import json
 
 def compose(scene):
     settings = dict(scene["illustration"],variation=scene.get("variation",0),
+                    beat=scene.get("beat"),
                     words=scene.get("story","").split()[:10],
                     bars=scene["visual"].get("bars",[]),motion=scene["visual"].get("motion",{}).get("media",{}))
     payload = json.dumps(settings).replace("<","\\u003c")
@@ -141,6 +142,82 @@ function diagram(p){
     }
   })
 }
+function seedling(p,beat){
+  const root=ease(clamp((p-beat)*3)), grow=ease(clamp((p-beat-.18)*3.2));
+  const dirt=pen.createLinearGradient(0,510,0,960);
+  dirt.addColorStop(0,'#9b6647');dirt.addColorStop(1,'#482b32');
+  pen.fillStyle=dirt;pen.fillRect(0,528,540,470);
+  path('M0 530 Q115 489 270 525 T540 510 V550 H0Z','#784430');
+  for(let i=0;i<60;i++)oval((i*113)%540,570+(i*37)%360,5+i%6,3,'#e5ad7040');
+  layer(270,600,1,0,()=>{
+    pen.save();
+    pen.beginPath();pen.rect(-120,0,240,root*170);pen.clip();
+    path('M0 0 Q30 44 2 89 Q-7 121 13 158 M8 64 Q34 82 44 105 M-1 103 Q-30 118 -36 140',null,7,milk);
+    pen.restore();
+    pen.save();
+    pen.beginPath();pen.rect(-120,-270*grow,240,270*grow);pen.clip();
+    path('M0 0 Q-34 -40 -8 -104 Q12 -168 5 -270',null,12,green);
+    pen.restore();
+    layer(-7,0,1,-.38*root,()=>path('M0 36 Q-86 -5 -33 -52 Q-3 -68 0 36','#e9b468',2));
+    layer(7,0,1,.38*root,()=>path('M0 36 Q86 -5 33 -52 Q3 -68 0 36','#e9b468',2));
+    layer(5,-270*grow,Math.max(.001,grow),0,()=>{
+      path('M0 0 Q-107 11 -110 -66 Q-37 -85 0 0','#569e43');
+      path('M0 0 Q96 11 109 -79 Q48 -93 0 0','#80c64b');
+      path('M-80 -49 L0 0 78 -53',null,3,green)
+    })
+  })
+}
+function pollination(p,t,phase){
+  const beat=design.beat==null ? .43 : clamp(design.beat/duration);
+  const q=ease(clamp((p-beat)*3.8));
+  if(action==='seed'){seedling(p,beat);return}
+  const close=action==='nectar'||action==='collect';
+  const first=action==='arrive'||close;
+  const flight=action==='flight';
+  const target=first?155:391;
+  const move=ease(clamp(p/Math.max(.3,beat+.12)));
+  const x=flight?155+236*move:close?270:action==='arrive'?97+58*move:391;
+  const y=flight?390-143*Math.sin(Math.PI*move):close?350+40*q:action==='arrive'?390-140*(1-move):390;
+  const bob=5*Math.sin(t*5+phase);
+  const zoom=close?1.54:1;
+  layer(270,436,zoom,0,()=>{
+    pen.translate(-270,-436);
+    const fy=close?492:490;
+    if(!close)flower(155,490,1.14,.035*Math.sin(t*2),'#fb7879');
+    flower(close?270:391,fy,close?1.38:1.04,-.035*Math.sin(t*2),close?'#fb7879':'#fff9ec');
+    const cx=close?270:target;
+    if(action==='collect'){
+      for(let j=0;j<7;j++){
+        const dx=(j-3)*13;
+        path('M'+(cx+dx)+' '+(fy+5)+' q-5 -14 0 -29',null,3,'#a85e24');
+        oval(cx+dx,fy-24,5,8,'#f5bb2a',1)
+      }
+    }
+    if(action==='nectar'){
+      layer(cx,fy-13,1,0,()=>{
+        path('M0 -46 Q-43 4 -19 20 Q0 36 19 20 Q43 4 0 -46','#ffed90',3,'#c67a20');
+        path('M-12 0 Q-16 9 -9 14',null,4,milk)
+      });
+      path('M'+(x+45)+' '+(y+12+bob)+' Q'+(x+68)+' '+(y+54)+' '+(cx+3)+' '+(fy-18),null,5,ink);
+    }
+    if(action==='collect'||action==='transfer'){
+      const transfer=action==='transfer';
+      for(let j=0;j<9;j++){
+        const a=j*2.39, r=16+j%3*8;
+        const u=ease(clamp((p-beat-j*.012)*4.5));
+        const k=transfer?1-u:u;
+        const px=cx+r*Math.cos(a),py=fy-24+r*Math.sin(a);
+        oval(px+(x-28+6*j-px)*k,py+(y+34+bob-py)*k-26*Math.sin(u*Math.PI),4,4,'#ffb229',1)
+      }
+      if(transfer){
+        path('M391 489 Q372 460 390 443',null,8,green);
+        oval(391,443,15,8,'#75bf55',2)
+      }
+    }
+    bee(x,y+bob,close?1.27:1.13,flight ? .26*Math.sin((move-.5)*Math.PI) : .09*Math.sin(t*3),t,
+        flight||action==='collect'&&q>.75||action==='transfer'&&q<.75)
+  })
+}
 function art(p){
   pen.setTransform(2,0,0,2,0,0);pen.lineJoin='round';pen.lineCap='round';
   const t=p*duration, travel=(deep?48:13)*Math.sin(p*Math.PI), phase=variation%13*.47;
@@ -149,6 +226,10 @@ function art(p){
   if(demonstration){
     diagram(p);
     bee(110+24*Math.sin(t),616+15*Math.cos(t),.85,.1,t,false);
+    return
+  }
+  if(design.anchor||['nectar','flight','seed'].includes(action)){
+    pollination(p,t,phase);
     return
   }
   const close=action==='collect', second=action==='transfer';

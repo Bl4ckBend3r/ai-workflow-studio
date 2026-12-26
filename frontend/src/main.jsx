@@ -628,7 +628,7 @@ function App(){
  <SceneProgress key={run?.id+':'+selectedNode.id} step={run?.steps[selectedNode.id]}
  regenerate={scenes=>regenerate(run.id,selectedNode.id,scenes)}
  disabled={!!active||busy} Files={Files}/></>}
- {selectedNode.data.kind==='voice'&&<TakeFields value={selectedNode.data.voice||{speech:{provider:"windows",speed:1,pause:.25,pronunciation:{}}}} change={v=>change('voice',v)} disabled={!!active} api={api}/>}
+ {selectedNode.data.kind==='voice'&&<TakeFields value={selectedNode.data.voice||{speech:{provider:"chatterbox",style:"expressive",speed:1,pause:.25,pronunciation:{}}}} change={v=>change('voice',v)} disabled={!!active} api={api}/>}
  {selectedNode.data.studio&&<StudioFields data={selectedNode.data} disabled={!!active} change={change}/>}
  {selectedNode.data.illustrate&&<p>Warstwy ilustracji i ustawienia postaci edytujesz w montażu po odsłuchu.</p>}
  {selectedNode.data.kind==='storyboard'&&!selectedNode.data.studio&&!selectedNode.data.illustrate&&<Board board={selectedNode.data.board||[]} disabled={!!active} change={v=>change('board',v)}

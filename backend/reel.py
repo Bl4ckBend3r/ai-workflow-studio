@@ -361,7 +361,7 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             compiled.update(visual=visual,camera=visual["camera"],
                             transition=transition if options.transition or settings.transition=="preset" else settings.transition)
         if scene.illustration:
-            compiled["illustration"] = scene.illustration.model_dump()
+            compiled["illustration"] = scene.illustration.model_dump(exclude_none=True)
             compiled["story"] = scene.narration or scene.text
             compiled["variation"] = scene.variation
             compiled["visual"]["overlay"] = "none"
@@ -407,6 +407,8 @@ def scene_key(scene, settings, versions, known):
         config["tools"].pop("pipeline",None)
         config.update(illustration=scene["illustration"],variation=scene["variation"],story=scene.get("story",""),
                       art=versions.get("illustration"))
+        if "beat" in scene:
+            config["beat"] = scene["beat"]
     if scene.get("renderMode") == "ffmpeg":
         config["renderer"] = "ffmpeg"
         config["tools"].pop("hyperframes", None)
@@ -780,12 +782,14 @@ def render(settings, received, root, folder, *, selected=None):
         tools["hyperframes"] = None
     for name in ("ffmpeg","ffprobe"):
         versions[name] = run_command([tools[name],"-version"],folder,timeout=15).splitlines()[0]
+    if settings.animation2d:
+        from backend import animation, word_captions
+        word_captions.transcribe(compiled,folder/"sound.wav",root/"cache"/"word-captions")
+        for scene in compiled:
+            animation.synchronize(scene)
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",shots,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking,normalize=settings.editorial)
-    if settings.animation2d and audio:
-        from backend import word_captions
-        word_captions.transcribe(compiled,audio,root/"cache"/"word-captions")
-    elif settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
+    if not settings.animation2d and settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
         reel_audio.align_speech(compiled,audio)
     encoding = assemble(folder,clips,shots,settings,audio,tools["ffmpeg"],compiled)
     duration = sum(s["duration"] for s in compiled)
@@ -820,6 +824,8 @@ def render(settings, received, root, folder, *, selected=None):
                 clip[field] = scene[field]
         if scene.get("visual"):
             clip.update(visual=scene["visual"],transition=scene["transition"])
+        if scene.get("illustration"):
+            clip.update(illustration=scene["illustration"],beat=scene.get("beat"),captions=scene["captions"])
         if group[0].get("direction"):
             clip["shots"] = [dict(s["direction"],frames=s["frames"],renderer=s["renderer"],
                                   transition=s["transition"],sources=[l.get("node") for l in s["layers"]])
