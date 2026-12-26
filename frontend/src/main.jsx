@@ -344,6 +344,13 @@ function Approval({run,decision}){
           onChange={e=>edit(file,w.index,key,e.target.valueAsNumber)}/></span>)}</>}
       </span>)}</label>)}</>:<Review run={run}/>}
   {takes.length>0&&<p>Do renderu wymagane są polska narracja, pełne dopasowanie i odsłuch.</p>}
+  {takes.length>0&&!ready&&<p role="status">{[
+    takes.some(f=>!heard.includes(f.id))&&'Odsłuchaj do końca: '+takes.map((f,i)=>heard.includes(f.id)?'':'scena '+(i+1)).filter(Boolean).join(', '),
+    ...takes.flatMap((f,i)=>(f.metadata.speechCheck?.coverage===1?[]:f.metadata.speechCheck?.unresolved||[]).filter(w=>{
+      const row=edits[f.id]?.[w.index]
+      return w.reason==='silence'||!(Number.isFinite(row?.start)&&row.end>row.start&&row.end<=f.metadata.duration)
+    }).map(w=>w.reason==='silence'?`Scena ${i+1}: „${w.text}” bez mowy, nagraj ponownie`:`Scena ${i+1}: wpisz Od i Do dla „${w.text}”`))
+  ].filter(Boolean).join(' · ')}</p>}
   <button className="primary" disabled={!ready} onClick={()=>decision(true,heard,corrections)}>Zatwierdź</button>
   <button className="secondary" onClick={()=>decision(false)}>Odrzuć</button>
  </div>
