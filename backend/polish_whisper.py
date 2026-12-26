@@ -18,7 +18,9 @@ def main():
         language = max(scores,key=scores.get)
         result = dict(language=language,confidence=round(scores[language],5),words=[],untimed=[])
         if language=="pl" and scores[language]>=.5:
+            context = Path(name).with_suffix(".prompt")
             decoded = model.transcribe(audio,language="pl",word_timestamps=True,temperature=0,
+                                       initial_prompt=context.read_text(encoding="utf-8") if context.is_file() else None,
                                        beam_size=5,condition_on_previous_text=False,fp16=True,verbose=None)
             for segment in decoded["segments"]:
                 for word in segment.get("words",[]):

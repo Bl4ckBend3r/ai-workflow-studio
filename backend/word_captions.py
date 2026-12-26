@@ -133,6 +133,22 @@ def require_complete(check):
         raise ValueError("Odrzucono narrację. Wymagane jest pełne dopasowanie słów i poprawne czasy.")
 
 
+def corroborated(tokens, original, candidate, duration):
+    """A prompt may disambiguate spelling, but cannot supply an absent utterance."""
+    if len(original)!=len(candidate) or len(candidate)!=len(tokens):
+        return False
+    if any(normalize(t)!=normalize(w["text"]) for t,w in zip(tokens,candidate)):
+        return False
+    for i,(before,after) in enumerate(zip(original,candidate)):
+        if not 0<=after["start"]<after["end"]<=duration or (i and candidate[i-1]["end"]>after["start"]):
+            return False
+        if min(before["end"],after["end"])<=max(before["start"],after["start"]):
+            return False
+        if SequenceMatcher(None,normalize(before["text"]),normalize(after["text"])).ratio()<.7:
+            return False
+    return True
+
+
 def analyze_takes(binary, model, paths, folder):
     python = acceleration.whisper_python(binary)
     if not python:
@@ -191,6 +207,7 @@ def transcribe(scenes, audio, cache=None):
         metadata = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
         transcripts = [parse_words(path) for path in paths]
         retries = []
+        contexts = {}
         tails = {}
         checks = []
         for i,(scene,take,words) in enumerate(zip(scenes,takes,transcripts)):
@@ -199,14 +216,25 @@ def transcribe(scenes, audio, cache=None):
             duration = max(cue["end"] for cue in scene["captions"])
             matched = matched_words(tokens,words)
             signal = None
-            if words and tokens and len(tokens)-1 not in matched:
+            if words and len(words)==len(tokens) and len(matched)<len(tokens) and not metadata[i]["untimed"]:
+                local = folder/f"context-{i:02}.wav"
+                local.write_bytes(take.read_bytes())
+                local.with_suffix(".prompt").write_text(text,encoding="utf-8")
+                target = targets[i]
+                saved = target.with_name(target.stem+"-"+hashlib.sha256(text.encode()).hexdigest()+".json") if target else None
+                if saved and saved.is_file():
+                    contexts[i] = (saved,None)
+                else:
+                    retries.append(local)
+                    contexts[i] = (local.with_suffix(".json"),saved)
+            elif words and tokens and len(tokens)-1 not in matched:
                 boundary = matched[max(matched)]["end"] if matched else 0
                 signal = tail_signal(take,boundary)
                 if signal:
                     tail = folder/f"tail-{i:02}.wav"
                     offset = tail_window(take,tail,boundary)
                     target = targets[i]
-                    saved = target.with_name(target.stem+"-tail-v3.json") if target else None
+                    saved = target.with_name(target.stem+"-tail-v4.json") if target else None
                     if saved and saved.is_file():
                         tails[i] = (saved,offset,None)
                     else:
@@ -219,16 +247,26 @@ def transcribe(scenes, audio, cache=None):
                     continue
                 path.replace(target)
         if retries:
-            acceleration.transcribe(binary,retries,model,folder,"gpu")
+            analyze_takes(binary,model,retries,folder)
         for i,(text,duration,signal) in enumerate(checks):
             recovered = []
             raw = " ".join(w["text"] for w in transcripts[i])
+            if i in contexts:
+                path,saved = contexts[i]
+                second = json.loads(path.read_text(encoding="utf-8"))
+                candidate = parse_words(path)
+                if (second["language"]=="pl" and second["confidence"]>=.5 and not second["untimed"]
+                        and corroborated(text.split(),transcripts[i],candidate,duration)):
+                    recovered = [t for t,w in zip(text.split(),transcripts[i]) if normalize(t)!=normalize(w["text"])]
+                    transcripts[i] = candidate
+                if saved:
+                    path.replace(saved)
             if i in tails:
                 path,offset,saved = tails[i]
-                retry = parse_words(path)
-                recovered = recover(text.split(),transcripts[i],retry,offset,duration)
+                tail = json.loads(path.read_text(encoding="utf-8"))
+                if tail["language"]=="pl" and tail["confidence"]>=.5 and not tail["untimed"]:
+                    recovered = recover(text.split(),transcripts[i],parse_words(path),offset,duration)
                 if saved:
-                    path.write_text(json.dumps({"words":retry},ensure_ascii=False),encoding="utf-8")
                     path.replace(saved)
             scenes[i]["speechCheck"] = report(text,transcripts[i],duration,signal,recovered)
             scenes[i]["speechCheck"]["originalTranscript"] = raw

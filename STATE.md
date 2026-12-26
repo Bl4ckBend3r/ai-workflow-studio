@@ -1,5 +1,9 @@
 # STATE – Reel Production Engine 0.3
 
+Darkman · diagnoza i walidacja bez renderu. eSpeak PL rozróżnia „pszczołę” (pʃtʃˈɔwɛ) i „pszczoła” (pʃtʃˈɔwa). Na tym samym nagraniu Whisper z kontekstem scenariusza uzyskał 5/5, a w transkrypcji ciągłej również rozpoznał „pszczołę”. Wskazuje to na błąd rozpoznania. Pierwszej kwestii nie regenerowano. Ponowne dopasowanie wymaga niezależnie rozpoznanych słów, nakładających się przedziałów oraz prawidłowych czasów i pewności. Zachowano pierwotną transkrypcję. Analiza końcówki odrzuca znaczniki zerowe.
+
+Weryfikacja sześciu scen na Darkmanie · 5/5, 6/6, 4/7, 5/6, 4/7, 8/8. Powtórzono tylko sceny 3–5 w spokojnym stylu, bez rozciągania. Nadal brak pełnego dopasowania, m.in. „z pręcików”, „pszczoła”, „znamię”. Transkrypcja ciągła łączy „z pręcików” w „spręcików”, więc brakuje samodzielnego czasu dla „z”. Walidacja zablokowała eksport i zmianę presetu domyślnego. Zachowano animacje i cache. 19 testów celowanych przeszło.
+
 Kontrola PL · 24/39 to wynik negatywny. Whisper base CUDA wykrył polski w 6/6 poprzednich nagrań przed wymuszeniem języka (0,735–1,000). Chatterbox Multilingual V3, `t3_mtl23ls_v3.safetensors`, głos `conds.pt`, token `[pl]` 717. Sprawdzono SHA-256. Dwie identyczne kwestie · calm 7/11, natural 5/11. Rozbieżności sugerują problemy z wymową lub rozpoznawaniem. Wzorzec głosu wymaga zgody i weryfikacji języka.
 
 Zatwierdzono pobranie [Piper Darkman medium](https://huggingface.co/rhasspy/piper-voices/tree/main/pl/pl_PL/darkman/medium) MIT, dane CC0, 63 228 117 B. Zweryfikowano SHA-256 i identyfikator Git konfiguracji. Próbki `studio-data/polish-check/darkman/narration` · pierwsza 4/5 („pszczoła” zamiast „pszczołę”), druga 6/6, zatwierdzona przez użytkownika. Domyślnego głosu nie zmieniono.

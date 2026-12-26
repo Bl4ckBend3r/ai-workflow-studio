@@ -7,6 +7,15 @@ from backend.chatterbox_worker import phrases, trim_tail
 
 
 class WordCaptionsTests(unittest.TestCase):
+    def test_context_must_have_independent_overlapping_observations(self):
+        source = [dict(text="pszczoła",start=.9,end=1.3)]
+        candidate = [dict(text="pszczołę",start=.92,end=1.31)]
+        self.assertTrue(word_captions.corroborated(["pszczołę"],source,candidate,2))
+        self.assertFalse(word_captions.corroborated(["pszczołę"],[],candidate,2))
+        self.assertFalse(word_captions.corroborated(["pszczołę"],source,candidate,1))
+        self.assertFalse(word_captions.corroborated(["pszczołę"],source,[dict(candidate[0],start=1.4,end=1.6)],2))
+        self.assertFalse(word_captions.corroborated(["pszczołę"],source,[dict(candidate[0],end=.92)],2))
+
     def test_strict_gate_rejects_bad_language_and_substitutions(self):
         words = [dict(text="Pszczoła",start=0,end=.4)]
         check = word_captions.report("Pszczołę",words,1,False,[])
