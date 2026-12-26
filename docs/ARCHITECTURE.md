@@ -76,3 +76,8 @@ The engine stages media using FFmpeg with an allowlisted demuxer and generated f
 The run publishes the video, measured timeline, rendered subtitle cues and mixed audio through the existing artifact API. The scene cache is local to `studio-data/cache/reel-v3/`. The final assembly and voice synthesis run again on retry. Legacy workflows continue through their original adapters.
 POST /api/media accepts a raw application/octet-stream body with an X-Filename header. It checks the extension allowlist,
 size, signature and FFprobe result with a fixed demuxer, then stores the file under a generated name in media/.
+
+## Editorial Motion Graphics Reel
+
+`backend/editorial.py` (+ `editorial.json`, shared with the GUI) extends the 2D Animation Studio instead of adding blocks. `Studio.style="editorial"` and `Studio.director` route the script step through `main.studio_plan` → `external_plan("claude")`, which is one cached request validated by `editorial.Plan`. `Illustration.design` carries the composition, and `illustration.compose` dispatches to `editorial.compose`. In `reel.render`, `editorial.synchronize` (word-anchored timing after alignment), `soundtrack` (music and effects layers for `reel_audio.mix_audio`), `gate` (before rendering) and `verify` (FFprobe after rendering) run only when every scene is editorial. `animation.recordings` retimes overlong narration once. Scene cache keys include the editorial module and catalog fingerprints.
+

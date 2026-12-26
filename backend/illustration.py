@@ -3,6 +3,9 @@ import json
 
 
 def compose(scene):
+    if scene["illustration"].get("style")=="editorial":
+        from backend import editorial
+        return editorial.compose(scene)
     settings = dict(scene["illustration"],variation=scene.get("variation",0),
                     beat=scene.get("beat"),
                     words=scene.get("story","").split()[:10],

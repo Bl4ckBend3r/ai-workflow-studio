@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import acceleration, artifacts, blender_adapter, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, scene_art, storyboard, visual_engine
+from backend import acceleration, artifacts, blender_adapter, editorial, hyperframes_engine, media, narration, reel_audio, reel_fallback, reel_quality, reel_visual, remotion_adapter, scene_art, storyboard, visual_engine
 from backend.tool_resolver import resolve_tool, tool_environment
 from backend import resource_manager as resources
 from backend import director
@@ -727,9 +727,15 @@ def render(settings, received, root, folder, *, selected=None):
                 "hyperframesEngine": fingerprint(Path(hyperframes_engine.__file__),{}),
                 "ffmpegFallback": fingerprint(Path(reel_fallback.__file__),{})}
     compiled = compile_scenes(settings, scenes, received, root, tools["ffprobe"], folder, board["scenes"])
+    editorial_reel = settings.animation2d and any(s.illustration and s.illustration.style=="editorial" for s in scenes)
+    if editorial_reel and not all(s.illustration.style=="editorial" for s in scenes):
+        raise ValueError("Wszystkie sceny rolki Editorial wymagają kompozycji Editorial.")
     if settings.animation2d:
         from backend import illustration
         versions["illustration"] = fingerprint(Path(illustration.__file__),{})
+        if editorial_reel:
+            versions["illustration"] = [versions["illustration"],fingerprint(Path(editorial.__file__),{}),
+                                        fingerprint(Path(editorial.__file__).with_name("editorial.json"),{})]
     shots = compiled
     if any(scene.direction for scene in scenes):
         settings = settings.model_copy(update={"editorial":True})
@@ -799,6 +805,11 @@ def render(settings, received, root, folder, *, selected=None):
         for scene in compiled:
             word_captions.require_complete(scene["speechCheck"])
             animation.synchronize(scene)
+        if editorial_reel:
+            for i,scene in enumerate(compiled):
+                editorial.synchronize(scene,final=i==len(compiled)-1)
+            editorial.soundtrack(compiled,folder,root/"cache"/"editorial-audio",tools["ffmpeg"])
+            editorial.gate(compiled,settings)
     clips, hits = render_scenes(folder,root/"cache"/"reel-v3",shots,settings,tools,versions,env)
     audio = reel_audio.mix_audio(folder,compiled,tools["ffmpeg"],settings.ducking,normalize=settings.editorial)
     if not settings.animation2d and settings.editorial and audio and settings.subtitles and settings.voice=="pl-PL":
@@ -813,6 +824,8 @@ def render(settings, received, root, folder, *, selected=None):
                                      "Sprawdź ustawienia FPS i długości końcowej sceny.") from exc
     info["qualityReport"] = reel_quality.analyze(folder/"video.mp4",compiled,dimensions(settings),
                                                 settings.captionStyle,settings.fps,info,tools["ffmpeg"])
+    if editorial_reel:
+        info["qualityReport"]["editorial"] = editorial.verify(folder/"video.mp4",tools["ffprobe"],folder,compiled)
     if settings.editorial:
         info["qualityReport"]["scope"] = "technical"
         info["qualityReport"]["visualReview"] = "manual"

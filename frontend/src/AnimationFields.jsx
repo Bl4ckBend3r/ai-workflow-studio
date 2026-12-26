@@ -1,6 +1,25 @@
 import React,{useState} from 'react'
 import VoiceFields from './VoiceFields.jsx'
 import {styles} from './animationStudio.mjs'
+import catalog from '../../backend/editorial.json'
+
+const studioStyles={...styles,editorial:'Editorial Motion Graphics'}
+const pick=(label,value,items,set)=><label>{label}<select value={value} onChange={e=>set(e.target.value)}>
+  {Object.entries(items).map(([id,name])=><option key={id} value={id}>{name.label||name}</option>)}</select></label>
+
+function DesignFields({value={},change,motion}){
+  const set=patch=>change({...value,...patch})
+  return <>
+    {pick('Styl animacji sceny',value.style||'',{'':`Jak w projekcie · ${catalog.styles[motion]}`,...catalog.styles},
+      style=>set({style:style||undefined}))}
+    <label>Nagłówek (górna strefa)<input maxLength={42} value={value.headline||''} onChange={e=>set({headline:e.target.value})}/></label>
+    <label>Wyróżnione słowa (z narracji, przecinek)<input value={(value.highlight||[]).join(', ')}
+      onChange={e=>set({highlight:e.target.value.split(',').map(w=>w.trim()).filter(Boolean).slice(0,3)})}/></label>
+    {pick('Paleta',value.palette||'sunrise',catalog.palettes,palette=>set({palette}))}
+    {pick('Kamera',value.camera||'push-in',catalog.cameras,camera=>set({camera}))}
+    {pick('Przejście',value.transition||'crossfade',catalog.transitions,transition=>set({transition}))}
+  </>
+}
 
 const actions = {arrive:'Przylot',nectar:'Nektar',collect:'Zbieranie pyłku',flight:'Lot między kwiatami',
   transfer:'Przeniesienie pyłku',seed:'Kiełkowanie',
@@ -21,23 +40,40 @@ export function IllustrationFields({value,change,script=false}){
 export function StudioFields({data,change,disabled}){
   const {studio,board}=data
   const update=patch=>change('studio',{...studio,...patch})
+  const editorial=studio.style==='editorial'
+  const source=studio.director?'claude':studio.local?'local':'manual'
   const scene=(i,patch)=>change('board',board.map((s,j)=>i===j?{...s,...patch}:s))
   return <fieldset disabled={disabled}>
-    <label>Czas filmu (s)<input type="number" min="4" max="60" value={studio.duration}
+    <label>Czas filmu (s)<input type="number" min="4" max="60" value={studio.duration} disabled={editorial}
       onChange={e=>update({duration:+e.target.value})}/></label>
-    <label>Styl<select value={studio.style} onChange={e=>update({style:e.target.value})}>
-      {Object.entries(styles).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+    <label>Styl<select value={studio.style} onChange={e=>update(e.target.value==='editorial'
+      ?{style:'editorial',duration:30,motion:studio.motion||'editorial-animation',local:null}
+      :{style:e.target.value,director:null})}>
+      {Object.entries(studioStyles).map(([id,name])=><option key={id} value={id}>{name}</option>)}
     </select></label>
-    <label>Scenariusz<select value={studio.local?'local':'manual'} onChange={e=>update({local:e.target.value==='local'
-      ?{model:'bielik',managed:true,contextLength:4096,maxTokens:1024}:null})}>
-      <option value="manual">Własny tekst</option><option value="local">Lokalny planer · jedno zapytanie</option>
+    {editorial&&pick('Styl animacji',studio.motion||'editorial-animation',catalog.styles,motion=>update({motion}))}
+    <label>Scenariusz<select value={source} onChange={e=>update({
+      local:e.target.value==='local'?{model:'bielik',managed:true,contextLength:4096,maxTokens:1024}:null,
+      director:e.target.value==='claude'?{provider:'claude',consent:false,scenes:6}:null})}>
+      <option value="manual">Własny tekst</option>
+      {editorial?<option value="claude">Creative Director · Claude, jedno zapytanie</option>
+        :<option value="local">Lokalny planer · jedno zapytanie</option>}
     </select></label>
-    {studio.local?<><label>Model<input value={studio.local.model} onChange={e=>update({local:{...studio.local,model:e.target.value}})}/></label>
+    {studio.director?<>
+      <label>Liczba scen<input type="number" min="6" max="12" value={studio.director.scenes}
+        onChange={e=>update({director:{...studio.director,scenes:+e.target.value}})}/></label>
+      <label><input type="checkbox" checked={!!studio.director.consent}
+        onChange={e=>update({director:{...studio.director,consent:e.target.checked}})}/> Zgadzam się na jedno
+        zapytanie do Claude (zużywa limit planu; wynik trafia do cache)</label>
+      <p>Plan zawiera narrację, kompozycje, warstwy, animacje, przejścia i wyróżnione słowa.</p></>:
+    studio.local?<><label>Model<input value={studio.local.model} onChange={e=>update({local:{...studio.local,model:e.target.value}})}/></label>
       <label>Serwer lokalny<input value={studio.local.endpoint||'http://127.0.0.1:1234/v1'}
         onChange={e=>update({local:{...studio.local,endpoint:e.target.value,managed:false}})}/></label></>:
       <>{board.map((s,i)=><details key={i} open><summary>Scena {i+1}</summary>
         <label>Narracja<textarea rows={3} maxLength={500} value={s.text} onChange={e=>scene(i,{text:e.target.value})}/></label>
-        {studio.style==='infographic'?<label>Dane · etykieta i procent w każdym wierszu
+        {editorial?<DesignFields motion={studio.motion||'editorial-animation'} value={s.illustration?.design}
+          change={design=>scene(i,{illustration:{...s.illustration,style:'editorial',design}})}/>:
+          studio.style==='infographic'?<label>Dane · etykieta i procent w każdym wierszu
           <textarea rows={3} defaultValue={(s.visual?.bars||[]).map(b=>b.label+' '+b.value).join('\n')}
             onBlur={e=>{
               const bars=e.target.value.split('\n').filter(Boolean).map(row=>{
@@ -49,7 +85,8 @@ export function StudioFields({data,change,disabled}){
           <IllustrationFields script value={s.illustration||{action:'explore'}} change={illustration=>scene(i,{illustration})}/>}
         {board.length>1&&<button className="secondary" onClick={()=>change('board',board.filter((_,j)=>i!==j))}>Usuń scenę</button>}
       </details>)}
-      <button className="secondary" disabled={board.length>=12} onClick={()=>change('board',[...board,{text:'',duration:5,illustration:{action:'explore'}}])}>Dodaj scenę</button></>}
+      <button className="secondary" disabled={board.length>=12} onClick={()=>change('board',[...board,{text:'',duration:5,
+        illustration:editorial?{style:'editorial',design:{}}:{action:'explore'}}])}>Dodaj scenę</button></>}
   </fieldset>
 }
 

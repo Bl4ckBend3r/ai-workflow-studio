@@ -9,7 +9,7 @@ if (!/^[0-9]{1,5}$/.test(apiPort) || Number(apiPort) < 1 || Number(apiPort) > 65
 export default defineConfig({
   plugins: [react()],
   server: {
-    fs: {allow: ['.', '../backend/ports.json']},
+    fs: {allow: ['.', '../backend/ports.json', '../backend/editorial.json']},
     host: '127.0.0.1',
     strictPort: true,
     port: 5173,

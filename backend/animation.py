@@ -4,12 +4,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import local_llm, narration
+from backend import editorial, local_llm, narration
 from backend.processes import run_command
 from backend.tool_resolver import resolve_tool
 
 
-Style = Literal["flat","parallax","cartoon","motion","paper","infographic"]
+Style = Literal["flat","parallax","cartoon","motion","paper","infographic","editorial"]
 
 
 class Illustration(BaseModel):
@@ -19,6 +19,7 @@ class Illustration(BaseModel):
     anchor: str | None = Field(default=None,max_length=64)
     expression: Literal["happy","curious","focused"] = "happy"
     pose: Literal["fly","hover","land"] = "fly"
+    design: editorial.Design | None = None
 
 
 class Studio(BaseModel):
@@ -26,6 +27,16 @@ class Studio(BaseModel):
     duration: int = Field(default=15,ge=4,le=60,strict=True)
     style: Style = "flat"
     local: local_llm.Settings | None = None
+    motion: editorial.MotionStyle = "editorial-animation"
+    director: editorial.Director | None = None
+
+    @model_validator(mode="after")
+    def editorial_reel(self):
+        if self.director and (self.style!="editorial" or self.local):
+            raise ValueError("Creative Director działa w stylu Editorial bez lokalnego planera.")
+        if self.style=="editorial" and self.duration!=editorial.SECONDS:
+            raise ValueError("Rolka Editorial trwa dokładnie 30 s.")
+        return self
 
 
 class Voice(BaseModel):
@@ -51,7 +62,7 @@ def script(config, entries, topic, plan):
     from backend import storyboard
     if not topic.strip():
         raise ValueError("Wpisz temat animacji.")
-    if config.local:
+    if config.local or config.director:
         entries = plan(config,topic)
     if not entries or len(entries)>12:
         raise ValueError("Wpisz od 1 do 12 scenariuszowych kwestii lub wybierz lokalny planer.")
@@ -64,7 +75,13 @@ def script(config, entries, topic, plan):
         bars = (entry.get("visual") or {}).get("bars",[])
         visual = dict(renderer="hyperframes-2" if i%2==0 else "remotion",
                       template="cinematic-storytelling",overlay="none",transition="cut",bars=bars)
-        if art.get("anchor") and art["action"]=="seed":
+        if config.style=="editorial":
+            # Narration timing is unknown here; layer times are fixed after the takes.
+            base = editorial.default_design(i,entry["text"],line,config.motion).model_dump()
+            design = dict(base,**{k:v for k,v in (art.get("design") or {}).items() if v not in (None,[],"")})
+            art = dict(style="editorial",anchor=art.get("anchor"),design=design)
+            visual.update(renderer="hyperframes-2",transition=design["transition"])
+        if art.get("anchor") and art.get("action")=="seed":
             visual["transition"]="crossfade"
         if config.style=="infographic" and bars:
             art["action"]="compare"
@@ -80,6 +97,7 @@ def recordings(root, folder, board, voice):
     from backend import reel, storyboard, media
     scenes = board["scenes"]
     lines = [s["narration"] for s in scenes]
+    reference = None
     if voice.asset:
         path, item = media.find(root,voice.asset)
         if item["type"]!="audio":
@@ -96,7 +114,6 @@ def recordings(root, folder, board, voice):
                          str(target)],folder,timeout=90)
             tracks.append(target)
     else:
-        reference = None
         if voice.referenceAsset:
             reference,item = media.find(root,voice.referenceAsset)
             if item["type"]!="audio" or reference.suffix!=".wav":
@@ -107,12 +124,27 @@ def recordings(root, folder, board, voice):
             from backend.word_captions import check_reference
             check_reference(reference,folder)
         tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
-    lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
-    frames = [max(12,math.ceil(d*24)) for d in lengths]
-    if voice.speech.provider=="chatterbox" and not voice.asset:
-        for i in range(len(frames)-1):
-            frames[i] += round(voice.speech.pause*24)
-    spare = max(0,round(board["duration"]*24)-sum(frames))
+    def measure(tracks):
+        lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
+        frames = [max(12,math.ceil(d*24)) for d in lengths]
+        if voice.speech.provider=="chatterbox" and not voice.asset:
+            for i in range(len(frames)-1):
+                frames[i] += round(voice.speech.pause*24)
+        return lengths, frames
+    lengths, frames = measure(tracks)
+    target = round(board["duration"]*24)
+    if sum(frames)>target and any((s.get("illustration") or {}).get("style")=="editorial" for s in scenes):
+        # A fixed-length reel never cuts speech: synthesize faster once, then ask for a shorter script.
+        speed = min(1.25,voice.speech.speed*sum(frames)/target*1.03)
+        if not voice.asset and speed>voice.speech.speed:
+            voice = voice.model_copy(update={"speech":voice.speech.model_copy(update={"speed":round(speed,3)})})
+            tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
+            lengths, frames = measure(tracks)
+        if sum(frames)>target:
+            extra = (sum(frames)-target)/24
+            raise ValueError(f"Narracja trwa {sum(frames)/24:.1f} s przy tempie {voice.speech.speed:g}, a rolka "
+                             f"{target/24:g} s. Skróć scenariusz o około {math.ceil(extra*editorial.WORDS_PER_SECOND)} słów.")
+    spare = max(0,target-sum(frames))
     elapsed = 0
     for i,scene in enumerate(scenes):
         extra = round((i+1)*spare/len(scenes))-round(i*spare/len(scenes))

@@ -1,6 +1,6 @@
 # AI Workflow Studio
 
-W 2D Animation Studio blok lektora pozwala wybrać WhisperX PL do wyrównania tekstu z nagraniem. Wymaga osobnego środowiska `studio-data/whisperx-pl` i lokalnego modelu `jonatasgrosman/wav2vec2-large-xlsr-53-polish`. Kontrolę języka wykonuje lokalny Whisper base. Korekty czasu wymagają odsłuchu i nie dotyczą ciszy. Bez środowiska WhisperX dostępny jest dotychczasowy tryb Whisper.
+W 2D Animation Studio blok lektora pozwala wybrać WhisperX PL do wyrównania tekstu z nagraniem. Wymaga osobnego środowiska `studio-data/whisperx-pl` i lokalnego modelu `jonatasgrosman/wav2vec2-large-xlsr-53-polish`. Kontrolę języka wykonuje lokalny Whisper base na nagraniach połączonych w grupy do 28 s, bo pojedyncze klipy 2–4 s dawały losowe wyniki. Nagranie nadal odpada, gdy samo zostanie pewnie (≥ 0,8) rozpoznane jako inny język. Korekty czasu wymagają odsłuchu i nie dotyczą ciszy. Bez środowiska WhisperX dostępny jest dotychczasowy tryb Whisper.
 
 Lokalna platforma do budowania i wykonywania przepływów pracy AI. Pierwszy moduł umożliwia planowanie wideo i renderowanie prostych plansz animowanych. Interfejs jest w języku polskim.
 
@@ -161,6 +161,14 @@ Studio wykrywa Blender w PATH, typowych katalogach instalacji i przenośnym kata
 Po renderze Smart Reel lub Produkcji rolki **Kontrola jakości** pokazuje problemy według scen i pozwala przejść do odpowiedniego czasu na osi. Raport JSON jest dostępny w **Rezultatach**. Błędy brakujących źródeł i niespójnych czasów pojawiają się również przy przerwanym wykonaniu.
 
 FFmpeg mierzy czarne klatki, nieruchome fragmenty scen z wideo i szczyty audio blisko 0 dBFS. Statyczny fragment wideo może być zamierzony. Kontrola tekstu szacuje przepełnienie i wyjście poza bezpieczną strefę na podstawie ustawień i osi. W Edytorze sceny można dopasować napisy lub ściszyć miks tej sceny. **Renderuj scenę** pozwala sprawdzić poprawkę z istniejącymi źródłami bez ponownego generowania rolek.
+
+### Editorial Motion Graphics Reel
+
+**Nowa rolka Editorial** (lub import `workflows/editorial-motion-reel-30s.json`) to potok 2D z siedmioma blokami: Temat → Creative Director → Lektor PL · Word Alignment (WhisperX) → Akceptacja głosu → Asset Resolver · Scene Composer → Audio Mixer · montaż · Quality Gate → MP4. Creative Director wysyła jedno zapytanie do Claude CLI (zgoda w bloku i w wykonaniu, odpowiedź w cache) i dostaje plan JSON: narrację, kompozycję, paletę, kamerę, przejście, warstwy z animacjami i wyróżnione słowa. Bez zgody można wpisać sceny ręcznie, a kompozycje powstają z deterministycznych szablonów.
+
+Style: Editorial Animation, Kinetic Typography, Animated Collage, Parallax, Motion Graphics, Animated Infographics i 3D w perspektywie CSS (Three.js nie jest zainstalowany). Wybór stylu jest na poziomie projektu i sceny. Warstwy: bloki, koła, pierścienie, linie, karty, słowa, liczniki, słupki, kropki i ikony z wbudowanej biblioteki wektorowej. Animacje: wejścia i wyjścia, maski, skala, obrót, flip 3D, ruch kamery z paralaksą, animowane liczby i stagger. Czasy animacji ustala się po nagraniu narracji, a kotwice i wyróżnienia biorą wyłącznie zaobserwowane czasy słów. Nagłówek, pas wyróżnień, pole grafiki i napisy mają osobne strefy, więc tekst się nie nakłada.
+
+Rolka trwa dokładnie 30 s (720 klatek, 24 FPS, 1080 × 1920, H.264 + AAC). Za długą narrację syntezator raz przyspiesza (do 1,25×) bez ucinania. Gdy to nie wystarcza, krok kończy się prośbą o skrócenie tekstu. Muzyka i efekty (szum przejść, akcenty na wyróżnionych słowach) powstają lokalnie w FFmpeg, chyba że workflow ma własną muzykę. Mikser wycisza muzykę pod lektorem. Quality Gate blokuje eksport bez kompozycji, materiałów, narracji, muzyki, pełnej synchronizacji słów lub 720 klatek. Po renderze FFprobe sprawdza wynik i usuwa niezgodny plik. Raport trafia do `quality-report.json` (`editorial`).
 
 ## Ograniczenia
 

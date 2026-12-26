@@ -849,6 +849,14 @@ def write_storyboard(folder, scenes, timeline):
 
 
 def studio_plan(config,topic):
+    if config.director:
+        # Creative Director: one cached Claude request per standard reel, only with consent.
+        from backend import editorial
+        if not config.director.consent:
+            raise ValueError("Zaznacz zgodę na jedno zapytanie Creative Director do Claude.")
+        count = config.director.scenes
+        return external_plan("claude",editorial.prompt(topic,count,config.duration),
+                             lambda text: editorial.entries(text,count,config.duration))
     request = SmartReelRequest(provider="local",local=config.local,brief=topic,scenes=4,
                                duration=config.duration,style=config.style,automatic=True)
     return [s.model_dump() for s in plan_smart_reel(request).scenes]
@@ -975,6 +983,8 @@ def advance(run_id: str):
             if kind == "storyboard":
                 board = data.get("board")
                 if "studio" in data and run["mode"]=="execute":
+                    if data["studio"].get("director") and not run["allow_external_ai"]:
+                        raise ValueError("Creative Director wymaga zgody na zewnętrzne AI w tym wykonaniu.")
                     scenes, timeline = animation.script(animation.Studio.model_validate(data["studio"]),
                                                         board,previous,studio_plan)
                 elif data.get("illustrate") and run["mode"]=="execute":
@@ -985,8 +995,10 @@ def advance(run_id: str):
                     scenes, timeline = storyboard.build(animation.approved(board,original["scenes"]),"")
                 else:
                     scenes, timeline = storyboard.build(board, previous)
+                source = ("plan Creative Director (Claude, cache)" if (data.get("studio") or {}).get("director")
+                          else "podział bez modelu AI")
                 result = dict(text="\n".join(x["text"] for x in scenes["scenes"]),
-                              note=f"{len(scenes['scenes'])} scen · {scenes['duration']:g} s · podział bez modelu AI",
+                              note=f"{len(scenes['scenes'])} scen · {scenes['duration']:g} s · {source}",
                               metadata=dict(scenes=len(scenes["scenes"]),duration=scenes["duration"]))
                 if run["mode"] == "preview":
                     result["note"] = "Symulacja · " + result["note"]

@@ -1,0 +1,27 @@
+{
+  "styles": {
+    "editorial-animation": "Editorial Animation",
+    "kinetic-typography": "Kinetic Typography",
+    "animated-collage": "Animated Collage",
+    "parallax": "Parallax",
+    "motion-graphics": "Motion Graphics",
+    "animated-infographics": "Animated Infographics",
+    "three-d": "3D · perspektywa CSS"
+  },
+  "palettes": {
+    "sunrise": {"label": "Wschód", "bg": "#fff1dc", "paper": "#fffaf0", "ink": "#1f2340", "accent": "#ff5a36", "alt": "#ffb81c", "muted": "#f2d3a8"},
+    "ink": {"label": "Atrament", "bg": "#13172b", "paper": "#20274a", "ink": "#f5f1e8", "accent": "#ffcf33", "alt": "#4fd1c5", "muted": "#303a63"},
+    "mint": {"label": "Mięta", "bg": "#e3f6ef", "paper": "#ffffff", "ink": "#12352f", "accent": "#0fa37f", "alt": "#ff7a59", "muted": "#b9e5d5"},
+    "noir": {"label": "Noir", "bg": "#0e0e11", "paper": "#1c1c22", "ink": "#f2f2f2", "accent": "#ff3b5c", "alt": "#7c5cff", "muted": "#2a2a33"},
+    "paper": {"label": "Papier", "bg": "#efe5cf", "paper": "#fbf6ea", "ink": "#2b2118", "accent": "#c8452c", "alt": "#2f6f8f", "muted": "#dccba8"}
+  },
+  "cameras": {"static": "Statyczna", "push-in": "Najazd", "pull-out": "Odjazd", "pan-left": "Panorama w lewo",
+              "pan-right": "Panorama w prawo", "tilt": "Pochylenie", "drift": "Dryf"},
+  "transitions": {"cut": "Cięcie", "fade": "Wygaszenie", "slide": "Przesunięcie", "zoom": "Zbliżenie", "crossfade": "Przenikanie"},
+  "moods": {"warm": "Ciepła", "bright": "Jasna", "calm": "Spokojna", "pulse": "Rytmiczna"},
+  "kinds": ["block", "circle", "ring", "line", "card", "word", "counter", "bar", "icon", "dots"],
+  "enters": ["auto", "fade", "rise", "drop", "slide-left", "slide-right", "scale", "pop", "mask-up", "mask-left", "rotate", "draw", "flip"],
+  "exits": ["auto", "none", "fade", "fall", "slide-left", "slide-right", "scale", "mask-down"],
+  "icons": ["arrow", "bee", "bolt", "book", "bulb", "chart", "check", "clock", "drop", "eye", "flower", "globe",
+            "heart", "hexagon", "jar", "leaf", "person", "sprout", "star", "sun", "wave"]
+}

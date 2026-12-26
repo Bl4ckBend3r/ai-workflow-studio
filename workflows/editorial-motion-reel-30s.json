@@ -1,0 +1,349 @@
+{
+  "name": "Editorial Motion Reel 30 s",
+  "nodes": [
+    {
+      "id": "topic",
+      "position": {
+        "x": 50,
+        "y": 90
+      },
+      "data": {
+        "kind": "brief",
+        "label": "Temat rolki",
+        "text": "Jak pszczoły robią miód? Rolka edukacyjna, 30 sekund."
+      }
+    },
+    {
+      "id": "script",
+      "position": {
+        "x": 340,
+        "y": 90
+      },
+      "data": {
+        "kind": "storyboard",
+        "label": "Creative Director · plan produkcji",
+        "studio": {
+          "style": "editorial",
+          "duration": 30,
+          "motion": "editorial-animation",
+          "director": {
+            "provider": "claude",
+            "consent": false,
+            "scenes": 6
+          }
+        },
+        "board": [
+          {
+            "text": "Pszczoła odwiedza nawet sto kwiatów podczas jednego lotu.",
+            "duration": 5,
+            "illustration": {
+              "style": "editorial",
+              "anchor": "kwiatów",
+              "design": {
+                "style": "animated-collage",
+                "headline": "Sto kwiatów w locie",
+                "highlight": [
+                  "kwiatów"
+                ]
+              }
+            }
+          },
+          {
+            "text": "W wolu niesie słodki nektar prosto do ula.",
+            "duration": 5,
+            "illustration": {
+              "style": "editorial",
+              "anchor": "nektar",
+              "design": {
+                "style": "motion-graphics",
+                "headline": "Ładunek nektaru",
+                "highlight": [
+                  "nektar"
+                ]
+              }
+            }
+          },
+          {
+            "text": "Robotnice odparowują z niego nadmiar wody.",
+            "duration": 5,
+            "illustration": {
+              "style": "editorial",
+              "anchor": "wody",
+              "design": {
+                "style": "animated-infographics",
+                "headline": "Mniej wody",
+                "highlight": [
+                  "wody"
+                ]
+              }
+            }
+          },
+          {
+            "text": "Skrzydła pracują jak wentylatory, aż nektar gęstnieje.",
+            "duration": 5,
+            "illustration": {
+              "style": "editorial",
+              "anchor": "skrzydła",
+              "design": {
+                "style": "parallax",
+                "headline": "Żywe wentylatory",
+                "highlight": [
+                  "skrzydła"
+                ]
+              }
+            }
+          },
+          {
+            "text": "Tak powstaje miód, który pszczoły zamykają w plastrach.",
+            "duration": 5,
+            "illustration": {
+              "style": "editorial",
+              "anchor": "plastrach",
+              "design": {
+                "style": "three-d",
+                "headline": "Złoty magazyn",
+                "highlight": [
+                  "plastrach"
+                ]
+              }
+            }
+          },
+          {
+            "text": "Jedna łyżeczka miodu to praca całego życia pszczoły.",
+            "duration": 5,
+            "illustration": {
+              "style": "editorial",
+              "anchor": "życia",
+              "design": {
+                "style": "kinetic-typography",
+                "headline": "Praca całego życia",
+                "highlight": [
+                  "życia"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "take",
+      "position": {
+        "x": 630,
+        "y": 90
+      },
+      "data": {
+        "kind": "voice",
+        "label": "Lektor PL · Word Alignment",
+        "voice": {
+          "alignment": "whisperx",
+          "alignmentDevice": "auto",
+          "speech": {
+            "provider": "piper",
+            "piperVoice": "darkman",
+            "style": "natural",
+            "speed": 1,
+            "pause": 0.25,
+            "pronunciation": {}
+          }
+        }
+      }
+    },
+    {
+      "id": "gate",
+      "position": {
+        "x": 920,
+        "y": 90
+      },
+      "data": {
+        "kind": "approval",
+        "label": "Akceptacja głosu"
+      }
+    },
+    {
+      "id": "compose",
+      "position": {
+        "x": 1210,
+        "y": 90
+      },
+      "data": {
+        "kind": "storyboard",
+        "label": "Asset Resolver · Scene Composer",
+        "illustrate": true
+      }
+    },
+    {
+      "id": "montage",
+      "position": {
+        "x": 1500,
+        "y": 90
+      },
+      "data": {
+        "kind": "reel",
+        "label": "Audio Mixer · montaż · Quality Gate",
+        "reel": {
+          "animation2d": true,
+          "format": "9:16",
+          "resolution": 1080,
+          "fps": 24,
+          "editorial": true,
+          "smartCaptions": true,
+          "showTitles": false,
+          "voice": "none",
+          "subtitles": true,
+          "ducking": true,
+          "captionStyle": {
+            "font": "Arial",
+            "color": "#ffffff",
+            "activeColor": "#ffd23f",
+            "highlight": "color",
+            "size": 4.6,
+            "position": "bottom",
+            "outline": 0.36
+          }
+        }
+      }
+    },
+    {
+      "id": "mp4",
+      "position": {
+        "x": 1790,
+        "y": 90
+      },
+      "data": {
+        "kind": "output",
+        "label": "Eksport MP4 · 1080×1920 · 30 s"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "topic-script-text-text",
+      "source": "topic",
+      "target": "script",
+      "sourceHandle": "text",
+      "targetHandle": "text",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "script-take-json-json",
+      "source": "script",
+      "target": "take",
+      "sourceHandle": "json",
+      "targetHandle": "json",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "take-gate-audio-any",
+      "source": "take",
+      "target": "gate",
+      "sourceHandle": "audio",
+      "targetHandle": "any",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "take-gate-json-any",
+      "source": "take",
+      "target": "gate",
+      "sourceHandle": "json",
+      "targetHandle": "any",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "gate-compose-any-json",
+      "source": "gate",
+      "target": "compose",
+      "sourceHandle": "any",
+      "targetHandle": "json",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "gate-montage-any-audio",
+      "source": "gate",
+      "target": "montage",
+      "sourceHandle": "any",
+      "targetHandle": "audio",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "compose-montage-timeline-timeline",
+      "source": "compose",
+      "target": "montage",
+      "sourceHandle": "timeline",
+      "targetHandle": "timeline",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    },
+    {
+      "id": "montage-mp4-video-any",
+      "source": "montage",
+      "target": "mp4",
+      "sourceHandle": "video",
+      "targetHandle": "any",
+      "type": "smoothstep",
+      "markerEnd": {
+        "type": "arrowclosed",
+        "color": "#60718e"
+      },
+      "style": {
+        "stroke": "#60718e",
+        "strokeWidth": 1.6
+      }
+    }
+  ]
+}
