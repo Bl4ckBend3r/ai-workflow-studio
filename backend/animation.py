@@ -128,17 +128,20 @@ def recordings(root, folder, board, voice):
     def measure(tracks):
         lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
         frames = [max(12,math.ceil(d*24)) for d in lengths]
-        if voice.speech.provider in ("chatterbox","xtts") and not voice.asset:
+        if voice.speech.provider in ("chatterbox","xtts","canora") and not voice.asset:
             for i in range(len(frames)-1):
                 frames[i] += round(voice.speech.pause*24)
         return lengths, frames
     lengths, frames = measure(tracks)
     target = round(board["duration"]*24)
     if sum(frames)>target and any((s.get("illustration") or {}).get("style")=="editorial" for s in scenes):
-        # A fixed-length reel never cuts speech: synthesize faster once, then ask for a shorter script.
-        speed = min(1.25,voice.speech.speed*sum(frames)/target*1.03)
-        # Chatterbox has no tempo control (its pace follows the voice prompt), so a retake would not help.
-        if not voice.asset and speed>voice.speech.speed and voice.speech.provider!="chatterbox":
+        # A fixed-length reel never cuts speech: synthesize faster (at most twice, since engines speed up
+        # less than the tempo factor and pauses keep their length), then ask for a shorter script.
+        for _ in range(2):
+            speed = min(1.25,voice.speech.speed*sum(frames)/target*1.03)
+            # Chatterbox has no tempo control (its pace follows the voice prompt), so a retake would not help.
+            if sum(frames)<=target or voice.asset or speed<=voice.speech.speed or voice.speech.provider=="chatterbox":
+                break
             voice = voice.model_copy(update={"speech":voice.speech.model_copy(update={"speed":round(speed,3)})})
             tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
             lengths, frames = measure(tracks)

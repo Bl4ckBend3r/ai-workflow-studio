@@ -200,6 +200,13 @@ class EditorialTests(unittest.TestCase):
         # Continuous narration: every cut follows its take; the spare time closes the reel.
         self.assertEqual([round(s["duration"]*24) for s in timed["scenes"][:-1]], [111]*5)
         self.assertEqual(round(timed["scenes"][-1]["duration"]*24), 720-555)
+        # An engine that speeds up less than asked gets a second, measured retime (still at most 1.25x).
+        with patch("backend.narration.synthesize", return_value=tracks) as synth, \
+                patch("backend.reel.probe", side_effect=probe([6.0]*6+[5.4]*6+[4.9]*6)):
+            timed, _ = animation.recordings(Path("."), Path("."), board, voice)
+        self.assertEqual(synth.call_count, 3)
+        self.assertEqual(synth.call_args.args[3].speed, 1.25)
+        self.assertEqual(timed["duration"], 30)
         with patch("backend.narration.synthesize", return_value=tracks), \
                 patch("backend.reel.probe", side_effect=probe([7.0]*6+[6.5]*6)), \
                 self.assertRaisesRegex(ValueError, "Skróć scenariusz"):
