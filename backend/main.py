@@ -654,7 +654,7 @@ def visual_preview(scene: storyboard.Scene, format: Literal["9:16","16:9","1:1"]
             import base64
             params = scene.illustration.code or code_video.Component()
             details["illustration"]["code"] = params.model_dump()
-            if params.resolve(details["story"])=="image":
+            if params.resolve(details["story"]) in ("image","character"):
                 path = code_video.image(DATA,params)
                 encoded = base64.b64encode(path.read_bytes()).decode("ascii")
                 details["layers"] = [dict(role="image",start=0,end=duration,file="data:image/"+path.suffix[1:]+";base64,"+encoded)]

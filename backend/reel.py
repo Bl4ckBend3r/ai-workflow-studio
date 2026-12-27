@@ -372,7 +372,13 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                     raise ValueError("Komponenty kodowe wymagają HyperFrames lub Remotion.")
                 component = scene.illustration.code or code_video.Component()
                 compiled["illustration"]["code"] = component.model_dump()
-                if component.resolve(compiled["story"])=="image":
+                kind = component.resolve(compiled["story"])
+                if kind=="character":
+                    path = code_video.image(root,component)
+                    if path.suffix not in (".png",".webp") or compiled["visual"]["renderer"]!="hyperframes-2":
+                        raise ValueError("Postać wymaga PNG lub WebP z przezroczystym tłem i renderera HyperFrames.")
+                    compiled["layers"].append(dict(role="image",path=path,start=0,end=duration,node="code-image"))
+                if kind=="image":
                     path = code_video.image(root,component)
                     compiled["layers"].append(dict(role="image",path=path,start=0,end=duration,node="code-image"))
                     compiled["visual"]["motion"]["media"] = visual_engine.Motion(keyframes=[

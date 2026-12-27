@@ -49,6 +49,9 @@ class Voice(BaseModel):
     referenceAsset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     referenceApproved: bool = Field(default=False,strict=True)
     cuts: list[float] = Field(default_factory=list,max_length=11)
+    # Timing grid of the takes; a fixed-length reel (fit) never cuts speech: it reads faster or asks for less text.
+    fps: Literal[24,30] = 24
+    fit: bool = Field(default=False,strict=True)
 
     @model_validator(mode="after")
     def explicit_voice(self):
@@ -135,14 +138,16 @@ def recordings(root, folder, board, voice):
             tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
     def measure(tracks):
         lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
-        frames = [max(12,math.ceil(d*24)) for d in lengths]
+        frames = [max(12,math.ceil(d*rate)) for d in lengths]
         if voice.speech.provider in ("chatterbox","xtts","canora") and not voice.asset:
             for i in range(len(frames)-1):
-                frames[i] += round(voice.speech.pause*24)
+                frames[i] += round(voice.speech.pause*rate)
         return lengths, frames
+    rate = voice.fps
     lengths, frames = measure(tracks)
-    target = round(board["duration"]*24)
-    if sum(frames)>target and any((s.get("illustration") or {}).get("style")=="editorial" for s in scenes):
+    target = round(board["duration"]*rate)
+    editorial_reel = any((s.get("illustration") or {}).get("style")=="editorial" for s in scenes)
+    if sum(frames)>target and (editorial_reel or voice.fit):
         # A fixed-length reel never cuts speech: synthesize faster (at most twice, since engines speed up
         # less than the tempo factor and pauses keep their length), then ask for a shorter script.
         for _ in range(2):
@@ -154,20 +159,20 @@ def recordings(root, folder, board, voice):
             tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
             lengths, frames = measure(tracks)
         if sum(frames)>target:
-            extra = (sum(frames)-target)/24
-            raise ValueError(f"Narracja trwa {sum(frames)/24:.1f} s przy tempie {voice.speech.speed:g}, a rolka "
-                             f"{target/24:g} s. Skróć scenariusz o około {math.ceil(extra*editorial.WORDS_PER_SECOND)} słów.")
+            extra = (sum(frames)-target)/rate
+            raise ValueError(f"Narracja trwa {sum(frames)/rate:.1f} s przy tempie {voice.speech.speed:g}, a rolka "
+                             f"{target/rate:g} s. Skróć scenariusz o około {math.ceil(extra*editorial.WORDS_PER_SECOND)} słów.")
     spare = max(0,target-sum(frames))
     # An editorial reel reads one continuous narration: scenes cut where the next sentence starts,
     # and the spare time goes to the closing scene instead of silences at every cut.
-    continuous = any((s.get("illustration") or {}).get("style")=="editorial" for s in scenes)
+    continuous = editorial_reel or voice.fit
     elapsed = 0
     for i,scene in enumerate(scenes):
         extra = (spare if i==len(scenes)-1 else 0) if continuous else \
             round((i+1)*spare/len(scenes))-round(i*spare/len(scenes))
-        start = round(elapsed*1000/24)
+        start = round(elapsed*1000/rate)
         elapsed += frames[i]+extra
-        scene["duration"] = (round(elapsed*1000/24)-start)/1000
+        scene["duration"] = (round(elapsed*1000/rate)-start)/1000
     timed, _ = storyboard.build(scenes,"")
     files = [(p,"audio",dict(sceneId=s["id"],duration=d)) for p,s,d in zip(tracks,scenes,lengths)]
     if not voice.asset and voice.speech.provider=="chatterbox":

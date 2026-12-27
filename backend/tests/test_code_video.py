@@ -29,6 +29,60 @@ class CodeVideoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             code_video.Component(theme="neon")
 
+    def test_every_style_and_component_is_valid_javascript(self):
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Brak Node.js")
+        extras = dict(counter=dict(number=87,unit="%"),chart=dict(bars=[dict(label="A",value=20),dict(label="B",value=80)]),
+                      diagram=dict(steps=["A","B"]),statistics=dict(bars=[dict(label="A",value=40)]),
+                      character=dict(asset="a"*32),image=dict(asset="a"*32))
+        with tempfile.TemporaryDirectory() as tmp:
+            for style in ["custom",*code_video.STYLES]:
+                for kind in code_video.COMPONENTS:
+                    code = dict(kind=kind,style=style,**extras.get(kind,{}))
+                    css, markup, script = code_video.compose(dict(story="Trzy nawyki na poranek",illustration=dict(code=code)))
+                    path = Path(tmp,"scene.js")
+                    path.write_text(script,encoding="utf-8")
+                    result = subprocess.run([node,"--check",str(path)],capture_output=True,text=True)
+                    self.assertEqual(result.returncode,0,f"{style}/{kind}: {result.stderr[-300:]}")
+
+    def test_style_sets_effects_and_fonts_unless_overridden(self):
+        def spec(**code):
+            script = code_video.compose(dict(story="Tekst",illustration=dict(code=dict(kind="kinetic",**code))))[2]
+            return json.loads(script[len("const spec="):script.index(";\n")])
+        red = spec(style="dark-red")
+        self.assertEqual(red["look"]["decor"],"circles")
+        self.assertIn("underline",red["effects"])
+        self.assertEqual(spec(style="dark-red",effects=[])["effects"],[])
+        self.assertEqual(spec(style="neon",font="serif")["font"],"Georgia,serif")
+        plain = spec()
+        self.assertIsNone(plain["look"])
+        self.assertEqual((plain["effects"],plain["font"]),([],"Arial"))
+        for bad in (dict(kind="character"),dict(kind="counter"),dict(kind="chart",bars=[dict(label="A",value=1)]),
+                    dict(effects=["explode"]),dict(intensity=3)):
+            with self.assertRaises(ValueError):
+                code_video.Component(**bad)
+
+    def test_fixed_length_code_reel_fits_at_30_fps(self):
+        config = animation.Studio(style="code",duration=30)
+        board, _ = animation.script(config,[dict(text=f"Zdanie {i}") for i in range(6)],"Temat",None)
+        tracks = [Path(f"take{i}.wav") for i in range(6)]
+        probe = lambda lengths: [dict(streams=[dict(codec_type="audio",duration=d)]) for d in lengths]
+        voice = animation.Voice(fps=30,fit=True,speech={"provider":"piper","piperVoice":"darkman"})
+        with patch("backend.code_video.cached_speech",return_value=tracks), \
+                patch("backend.narration.synthesize",return_value=tracks) as synth, \
+                patch("backend.reel.probe",side_effect=probe([5.4]*6+[4.6]*6)):
+            timed, _ = animation.recordings(Path("."),Path("."),board,voice)
+        self.assertEqual(synth.call_count,1)
+        self.assertEqual(sum(round(s["duration"]*30) for s in timed["scenes"]),900)
+        self.assertEqual([round(s["duration"]*30) for s in timed["scenes"][:-1]],[138]*5)
+        # Without fit a code reel keeps the measured length, as before.
+        with patch("backend.code_video.cached_speech",return_value=tracks), \
+                patch("backend.reel.probe",side_effect=probe([5.4]*6)):
+            timed, _ = animation.recordings(Path("."),Path("."),board,animation.Voice(speech={"provider":"piper","piperVoice":"darkman"}))
+        self.assertGreater(timed["duration"],30)
+
     def test_reject_executable_plan(self):
         for row in [dict(title="A",narration="B",script="alert(1)"),dict(title="A",narration="B",asset="x")]:
             with self.assertRaises(ValueError):
