@@ -713,8 +713,11 @@ def render(settings, received, root, folder, *, selected=None):
             if len(takes)!=1:
                 raise ValueError("Brak zatwierdzonego nagrania dla sceny "+scene.id)
             placements.append(Placement(scene=i,role="voice",source=takes[0]["node"],filename=takes[0]["filename"]))
+        # Code reels may render at 30 fps; editorial and illustrated 2D reels keep their 24 fps timing.
+        code = all(s.illustration.style=="code" for s in scenes)
         settings = settings.model_copy(update=dict(editorial=True,voice="none",showTitles=False,subtitles=True,
-                                                  placements=placements,smartCaptions=True,fps=24))
+                                                  placements=placements,smartCaptions=True,
+                                                  fps=settings.fps if code and settings.fps in (24,30) else 24))
     if selected:
         index, edited = selected
         if not 1 <= index <= len(scenes):

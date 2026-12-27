@@ -424,8 +424,8 @@ function draw(p){
   pen.beginPath();pen.arc(270,430,168,-1.571,-1.571+6.283*q);pen.stroke();pen.restore();
   const s=spring(clamp((p-.04)/.25));pen.save();pen.translate(270,462);pen.scale(s,s);
   label(text,0,0,Math.min(96,560/Math.max(3,text.length)),white,300,G);pen.restore();
-  lines(spec.words,30,420).slice(0,3).forEach((row,i)=>{const a=progress(p,.35+i*.08,.18);
-    pen.save();pen.globalAlpha=a;label(row,270,690+i*42+20*(1-a),30,white,440);pen.restore()})
+  lines(spec.words,30,440).slice(0,2).forEach((row,i)=>{const a=progress(p,.35+i*.08,.18);
+    pen.save();pen.globalAlpha=a;label(row,270,664+i*40+20*(1-a),30,white,460);pen.restore()})
 }
 """,
     "chart": """
@@ -490,8 +490,8 @@ function draw(p){
   pen.lineWidth=1.3;pen.lineCap=pen.lineJoin='round';pen.strokeStyle=accent;pen.shadowColor=accent;pen.shadowBlur=18+G;
   pen.setLineDash([120]);pen.lineDashOffset=120*(1-q);pen.stroke(icon);pen.setLineDash([]);
   pen.globalAlpha=progress(p,.42,.2)*.25;pen.fillStyle=accent;pen.fill(icon);pen.restore();
-  lines(spec.words,32,430).slice(0,3).forEach((row,i)=>{const a=progress(p,.3+i*.08,.18);
-    pen.save();pen.globalAlpha=a;blurred(a,24,o=>label(row,270,680+i*44+20*(1-a)+o,32,white,440));pen.restore()})
+  lines(spec.words,30,440).slice(0,2).forEach((row,i)=>{const a=progress(p,.3+i*.08,.18);
+    pen.save();pen.globalAlpha=a;blurred(a,24,o=>label(row,270,664+i*40+20*(1-a)+o,30,white,460));pen.restore()})
 }
 """,
 }
