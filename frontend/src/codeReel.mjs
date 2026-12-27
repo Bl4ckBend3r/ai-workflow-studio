@@ -19,3 +19,34 @@ export function codeReel(edge){
   workflow.budget={maxRequests:1,maxTokens:2048}
   return project
 }
+
+// Code Driven Reels: every pipeline stage is its own block; only the optional planner may call an LLM.
+export function codeDrivenReel(edge){
+  const project=codeReel(edge)
+  const {workflow}=project
+  const node=id=>workflow.nodes.find(n=>n.id===id)
+  const labels={topic:'Topic',script:'Script JSON · Scene Planner',take:'Lokalny TTS · Word Alignment',
+    gate:'Akceptacja głosu',illustration:'Template Engine',edit2d:'Animation Engine · Render',mp4:'Export MP4'}
+  Object.entries(labels).forEach(([id,label])=>{node(id).data.label=label})
+  node('topic').data.text='Dlaczego bez pszczół zniknie część jedzenia?'
+  const scenes=[
+    ['Bez pszczół z talerza zniknęłaby duża część jedzenia.',{kind:'kinetic',title:'Pszczoły to podstawa'}],
+    ['Pszczoła przenosi pyłek z kwiatu na kwiat. Tak powstają owoce.',{kind:'character',title:'Poznaj zapylacza'}],
+    ['Aż trzy czwarte głównych upraw żywności częściowo zależy od zapylaczy.',{kind:'counter',title:'Uprawy i zapylacze',number:75,unit:'%'}],
+    ['Pyłek trafia na słupek, roślina zawiązuje owoc, a w nim nasiona.',{kind:'diagram',title:'Jak to działa',steps:['Pyłek','Słupek','Owoc','Nasiona']}],
+    ['Posadź kwiaty na balkonie i nie pryskaj kwitnących roślin.',{kind:'reveal',title:'Co możesz zrobić'}],
+    ['Pomóż pszczołom, a one dalej będą karmić nas wszystkich.',{kind:'svg',title:'Zapamiętaj',icon:'heart'}]
+  ]
+  // The character scene needs your own PNG cutout: pick it in scene 2 before the first run.
+  const script=node('script').data
+  script.studio={style:'code',duration:30}
+  script.board=scenes.map(([text,code],i)=>({text,duration:5,
+    illustration:{style:'code',code:{style:'dark-red',accent:'#ff2a2a',intensity:1,...code}},
+    visual:{renderer:'hyperframes-2',overlay:'none',transition:i?'crossfade':'cut'}}))
+  node('take').data.voice={alignment:'whisperx',alignmentDevice:'auto',fit:true,fps:30,
+    speech:{provider:'canora',canoraVoice:'jakub',style:'natural',speed:1.1,pause:.1,pronunciation:{}}}
+  Object.assign(node('edit2d').data.reel,{fps:30,captionStyle:{color:'#ffffff',activeColor:'#ff2a2a',highlight:'color'}})
+  project.name=workflow.name='Code Driven Reel · Dark Red Creator · 30 s'
+  workflow.budget={maxRequests:1,maxTokens:2048}
+  return project
+}

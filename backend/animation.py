@@ -83,7 +83,9 @@ def script(config, entries, topic, plan):
         if config.style=="code":
             params = code_video.Component.model_validate(art.get("code") or {})
             art = dict(style="code",code=params.model_dump(),anchor=art.get("anchor"))
-            visual.update(renderer="hyperframes-2",transition="cut",bars=[])
+            chosen = entry.get("visual") or {}
+            visual.update(renderer=chosen.get("renderer") if chosen.get("renderer")=="remotion" else "hyperframes-2",
+                          transition=chosen.get("transition") or "cut",bars=[])
         if config.style=="editorial":
             # Narration timing is unknown here; layer times are fixed after the takes.
             base = editorial.default_design(i,entry["text"],line,config.motion).model_dump()

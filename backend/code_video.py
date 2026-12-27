@@ -21,9 +21,15 @@ def image(root, component):
 def voice_keys(lines,voice):
     from backend import narration
     from backend.reel import fingerprint
-    binary,model = narration.piper_runtime(voice.piperVoice)
     known = {}
-    version = [fingerprint(p,known) for p in (binary,model,model.with_suffix(".onnx.json"),Path(narration.__file__))]
+    if voice.provider=="canora":
+        from backend import canora
+        # Canora weights are pinned by revision and checksum; the adapter files cover its settings.
+        files = [Path(canora.__file__),Path(canora.__file__).with_name("canora_worker.py")]
+    else:
+        binary,model = narration.piper_runtime(voice.piperVoice)
+        files = [binary,model,model.with_suffix(".onnx.json")]
+    version = [fingerprint(p,known) for p in (*files,Path(narration.__file__))]
     return [hashlib.sha256(json.dumps([line,voice.model_dump(),version],sort_keys=True).encode()).hexdigest()
             for line in lines]
 
@@ -31,23 +37,26 @@ def voice_keys(lines,voice):
 def cached_speech(root,folder,lines,voice,reference):
     from backend import narration, resource_manager
     engine = narration.provider(voice,"pl-PL")
-    if engine!="piper":
+    if engine not in ("piper","canora"):
         return narration.synthesize(folder,lines,"pl-PL",voice,reference=reference)
     cache = root/"cache"/"code-voice"
     cache.mkdir(parents=True,exist_ok=True)
     audio = folder/"narration"
     audio.mkdir(parents=True,exist_ok=True)
+    keys = voice_keys(lines,voice)
+    stored = [cache/(key+".wav") for key in keys]
+    missing = [i for i,path in enumerate(stored) if not (path.is_file() and path.resolve()==path)]
+    for _ in range(len(lines)-len(missing)):
+        resource_manager.hit("voice")
+    if missing:
+        # One call per changed set: Canora loads its model once for all missing lines.
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            for i,path in zip(missing,narration.synthesize(Path(tmp),[lines[i] for i in missing],"pl-PL",voice)):
+                path.replace(stored[i])
     tracks = []
-    for i,(line,key) in enumerate(zip(lines,voice_keys(lines,voice))):
-        stored = cache/(key+".wav")
-        if stored.is_file() and stored.resolve()==stored:
-            resource_manager.hit("voice")
-        else:
-            with tempfile.TemporaryDirectory(dir=cache) as tmp:
-                path, = narration.synthesize(Path(tmp),[line],"pl-PL",voice)
-                path.replace(stored)
+    for i,path in enumerate(stored):
         target = audio/f"scene-{i:02}.wav"
-        shutil.copyfile(stored,target)
+        shutil.copyfile(path,target)
         tracks.append(target)
     return tracks
 

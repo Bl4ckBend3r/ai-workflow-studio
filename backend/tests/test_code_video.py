@@ -99,15 +99,17 @@ class CodeVideoTests(unittest.TestCase):
             root=Path(tmp)
             voice=narration.Voice(provider="piper",piperVoice="darkman")
             def synth(folder,lines,*args):
-                path=folder/"take.wav"
-                path.write_bytes(lines[0].encode())
-                return [path]
+                paths=[folder/f"take{i}.wav" for i in range(len(lines))]
+                for path,line in zip(paths,lines):
+                    path.write_bytes(line.encode())
+                return paths
             with (patch.object(narration,"provider",return_value="piper"),
                   patch.object(code_video,"voice_keys",side_effect=lambda lines,voice:lines),
                   patch.object(narration,"synthesize",side_effect=synth) as call):
                 code_video.cached_speech(root,root/"first",["a","b"],voice,None)
                 second=code_video.cached_speech(root,root/"second",["a","c"],voice,None)
-                self.assertEqual(call.call_count,3)
+                # One synthesis per run, only for the changed lines.
+                self.assertEqual([c.args[1] for c in call.call_args_list],[["a","b"],["c"]])
                 self.assertEqual([x.read_bytes() for x in second],[b"a",b"c"])
 
     def test_single_cached_planner_call(self):
