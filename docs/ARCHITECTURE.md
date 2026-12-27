@@ -1,6 +1,6 @@
 # Architecture and roadmap
 
-Aktualny przepływ generowania kodowych animacji opisuje [Code-Based Video](CODE_VIDEO.md).
+Aktualny przepływ generowania kodowych animacji opisuje [Code-Based Video](CODE_VIDEO.md). Tryb Code Driven Reels: [REELS_ENGINE.md](REELS_ENGINE.md), [ANIMATIONS.md](ANIMATIONS.md), [DECISIONS.md](DECISIONS.md).
 
 ## Historical 0.1.0 implementation
 

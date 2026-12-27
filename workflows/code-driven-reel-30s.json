@@ -1,0 +1,305 @@
+{
+  "name": "Code Driven Reel · Dark Red Creator · 30 s",
+  "nodes": [
+    {
+      "id": "topic",
+      "position": {
+        "x": 50,
+        "y": 90
+      },
+      "data": {
+        "kind": "brief",
+        "label": "Topic",
+        "text": "Dlaczego bez pszczół zniknie część jedzenia?"
+      }
+    },
+    {
+      "id": "script",
+      "position": {
+        "x": 340,
+        "y": 90
+      },
+      "data": {
+        "kind": "storyboard",
+        "label": "Script JSON · Scene Planner",
+        "studio": {
+          "style": "code",
+          "duration": 30
+        },
+        "board": [
+          {
+            "text": "Bez pszczół z talerza zniknęłaby duża część jedzenia.",
+            "duration": 5,
+            "illustration": {
+              "style": "code",
+              "code": {
+                "style": "dark-red",
+                "accent": "#ff2a2a",
+                "intensity": 1,
+                "kind": "kinetic",
+                "title": "Pszczoły to podstawa"
+              }
+            },
+            "visual": {
+              "renderer": "hyperframes-2",
+              "overlay": "none",
+              "transition": "cut"
+            }
+          },
+          {
+            "text": "Pszczoła przenosi pyłek z kwiatu na kwiat. Tak powstają owoce.",
+            "duration": 5,
+            "illustration": {
+              "style": "code",
+              "code": {
+                "style": "dark-red",
+                "accent": "#ff2a2a",
+                "intensity": 1,
+                "kind": "character",
+                "title": "Poznaj zapylacza"
+              }
+            },
+            "visual": {
+              "renderer": "hyperframes-2",
+              "overlay": "none",
+              "transition": "crossfade"
+            }
+          },
+          {
+            "text": "Aż trzy czwarte głównych upraw żywności częściowo zależy od zapylaczy.",
+            "duration": 5,
+            "illustration": {
+              "style": "code",
+              "code": {
+                "style": "dark-red",
+                "accent": "#ff2a2a",
+                "intensity": 1,
+                "kind": "counter",
+                "title": "Uprawy i zapylacze",
+                "number": 75,
+                "unit": "%"
+              }
+            },
+            "visual": {
+              "renderer": "hyperframes-2",
+              "overlay": "none",
+              "transition": "crossfade"
+            }
+          },
+          {
+            "text": "Pyłek trafia na słupek, roślina zawiązuje owoc, a w nim nasiona.",
+            "duration": 5,
+            "illustration": {
+              "style": "code",
+              "code": {
+                "style": "dark-red",
+                "accent": "#ff2a2a",
+                "intensity": 1,
+                "kind": "diagram",
+                "title": "Jak to działa",
+                "steps": [
+                  "Pyłek",
+                  "Słupek",
+                  "Owoc",
+                  "Nasiona"
+                ]
+              }
+            },
+            "visual": {
+              "renderer": "hyperframes-2",
+              "overlay": "none",
+              "transition": "crossfade"
+            }
+          },
+          {
+            "text": "Posadź kwiaty na balkonie i nie pryskaj kwitnących roślin.",
+            "duration": 5,
+            "illustration": {
+              "style": "code",
+              "code": {
+                "style": "dark-red",
+                "accent": "#ff2a2a",
+                "intensity": 1,
+                "kind": "reveal",
+                "title": "Co możesz zrobić"
+              }
+            },
+            "visual": {
+              "renderer": "hyperframes-2",
+              "overlay": "none",
+              "transition": "crossfade"
+            }
+          },
+          {
+            "text": "Pomóż pszczołom, a one dalej będą karmić nas wszystkich.",
+            "duration": 5,
+            "illustration": {
+              "style": "code",
+              "code": {
+                "style": "dark-red",
+                "accent": "#ff2a2a",
+                "intensity": 1,
+                "kind": "svg",
+                "title": "Zapamiętaj",
+                "icon": "heart"
+              }
+            },
+            "visual": {
+              "renderer": "hyperframes-2",
+              "overlay": "none",
+              "transition": "crossfade"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "take",
+      "position": {
+        "x": 630,
+        "y": 90
+      },
+      "data": {
+        "kind": "voice",
+        "label": "Lokalny TTS · Word Alignment",
+        "voice": {
+          "alignment": "whisperx",
+          "alignmentDevice": "auto",
+          "fit": true,
+          "fps": 30,
+          "speech": {
+            "provider": "canora",
+            "canoraVoice": "jakub",
+            "style": "natural",
+            "speed": 1.1,
+            "pause": 0.1,
+            "pronunciation": {}
+          }
+        }
+      }
+    },
+    {
+      "id": "gate",
+      "position": {
+        "x": 920,
+        "y": 90
+      },
+      "data": {
+        "kind": "approval",
+        "label": "Akceptacja głosu"
+      }
+    },
+    {
+      "id": "illustration",
+      "position": {
+        "x": 1210,
+        "y": 90
+      },
+      "data": {
+        "kind": "storyboard",
+        "label": "Template Engine",
+        "illustrate": true
+      }
+    },
+    {
+      "id": "edit2d",
+      "position": {
+        "x": 1500,
+        "y": 90
+      },
+      "data": {
+        "kind": "reel",
+        "label": "Animation Engine · Render",
+        "reel": {
+          "animation2d": true,
+          "format": "9:16",
+          "resolution": 1080,
+          "fps": 30,
+          "editorial": true,
+          "smartCaptions": true,
+          "showTitles": false,
+          "voice": "none",
+          "subtitles": true,
+          "captionStyle": {
+            "color": "#ffffff",
+            "activeColor": "#ff2a2a",
+            "highlight": "color"
+          }
+        }
+      }
+    },
+    {
+      "id": "mp4",
+      "position": {
+        "x": 1790,
+        "y": 90
+      },
+      "data": {
+        "kind": "output",
+        "label": "Export MP4"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "topic-script-text",
+      "source": "topic",
+      "target": "script",
+      "sourceHandle": "text",
+      "targetHandle": "text"
+    },
+    {
+      "id": "script-take-json",
+      "source": "script",
+      "target": "take",
+      "sourceHandle": "json",
+      "targetHandle": "json"
+    },
+    {
+      "id": "take-gate-audio",
+      "source": "take",
+      "target": "gate",
+      "sourceHandle": "audio",
+      "targetHandle": "any"
+    },
+    {
+      "id": "take-gate-json",
+      "source": "take",
+      "target": "gate",
+      "sourceHandle": "json",
+      "targetHandle": "any"
+    },
+    {
+      "id": "gate-illustration-any",
+      "source": "gate",
+      "target": "illustration",
+      "sourceHandle": "any",
+      "targetHandle": "json"
+    },
+    {
+      "id": "gate-edit2d-any",
+      "source": "gate",
+      "target": "edit2d",
+      "sourceHandle": "any",
+      "targetHandle": "audio"
+    },
+    {
+      "id": "illustration-edit2d-timeline",
+      "source": "illustration",
+      "target": "edit2d",
+      "sourceHandle": "timeline",
+      "targetHandle": "timeline"
+    },
+    {
+      "id": "edit2d-mp4-video",
+      "source": "edit2d",
+      "target": "mp4",
+      "sourceHandle": "video",
+      "targetHandle": "any"
+    }
+  ],
+  "budget": {
+    "maxRequests": 1,
+    "maxTokens": 2048
+  }
+}

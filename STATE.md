@@ -1,5 +1,7 @@
 # STATE – Reel Production Engine 0.3
 
+Code Driven Reels · „Nowa rolka Code Driven” ([REELS_ENGINE.md](docs/REELS_ENGINE.md)): 5 stylów, 11 komponentów, 9 efektów, 30 FPS i stała długość (`voice.fit`), cache Canora. Demo `3c1282b3` czeka na odsłuch.
+
 Code-Based Video · „Nowa rolka kodowa”. [Architektura i komponenty](docs/CODE_VIDEO.md). Tryb ręczny lub pojedynczy lokalny plan JSON. HyperFrames, zgodność z interfejsem Remotion, cache planu, Piper i scen. Podgląd, import obrazu oraz wybór pięciu komponentów w edytorze. Historia pokazuje zapytania LLM, tokeny i trafienia cache.
 
 Demonstracja `studio-data/code-demo/runs/8d3a851193ce41a38a5295e32484066c/edit2d/video.mp4` · sześć scen HyperFrames, zatwierdzony Darkman z cache (6/6), WhisperX 39/39, FFmpeg H.264 + AAC, 30 s, 1080 × 1920, 720 klatek. Bez zapytań LLM i bez uwag QC. Ponowny render sceny 1 trafił w cache. 29 testów Python, 1 JS i build przeszły. Opcjonalny planer i Remotion dla nowych komponentów bez próby na żywo. Przegląd: statystyki akceptują „45%” i „17,5”; odcisk scen kodowych łączy illustration.py i code_video.py. Do demonstracji wybrano lokalną ilustrację pszczoły i przykładowy przebieg dwóch etapów 50/100%, nie dane z pomiaru.
