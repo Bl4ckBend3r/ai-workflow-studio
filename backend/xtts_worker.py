@@ -17,7 +17,7 @@ def main():
     from TTS.tts.configs.xtts_config import XttsConfig
     from TTS.tts.models.xtts import Xtts
 
-    payload = json.load(sys.stdin)
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # -I ignores PYTHONUTF8; stdin would use the ANSI code page
     if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0]<4*1024**3:
         raise RuntimeError("XTTS v2 wymaga CUDA i 4 GiB wolnej pamięci GPU.")
     torch.manual_seed(42)

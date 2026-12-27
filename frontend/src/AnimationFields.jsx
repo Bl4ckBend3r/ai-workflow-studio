@@ -54,6 +54,7 @@ function CodeFields({value,change,text}){
       statistics:'Statystyki',motion:'Motion graphics',image:'Opowieść obrazem',diagram:'Diagram'},kind=>set({kind}))}
     <label>Nagłówek<input maxLength={80} value={params.title||''} onChange={e=>set({title:e.target.value})}/></label>
     <label>Akcent<input type="color" value={params.accent||'#ffcb64'} onChange={e=>set({accent:e.target.value})}/></label>
+    {pick('Tło',params.theme||'navy',{navy:'Granatowe',dark:'Ciemne z siatką'},theme=>set({theme}))}
     {['auto','image'].includes(params.kind||'auto')&&<label>Obraz<input type="file" accept=".png,.jpg,.jpeg,.webp"
       onChange={e=>upload(e.target.files[0])}/></label>}
     {params.asset&&<button type="button" className="secondary" onClick={()=>set({asset:null,kind:'auto'})}>Usuń obraz</button>}

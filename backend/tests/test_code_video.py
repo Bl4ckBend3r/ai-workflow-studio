@@ -23,6 +23,12 @@ class CodeVideoTests(unittest.TestCase):
         self.assertNotIn("</script><script>",main.visual_preview(storyboard.Scene(text="</script><script>",
             duration=5,illustration=dict(style="code",code={})))["html"])
 
+    def test_dark_theme_is_validated_and_drawn(self):
+        css, markup, script = code_video.compose(dict(story="Sieć",illustration=dict(code=dict(kind="kinetic",theme="dark"))))
+        self.assertIn('"theme": "dark"',script)
+        with self.assertRaises(ValueError):
+            code_video.Component(theme="neon")
+
     def test_reject_executable_plan(self):
         for row in [dict(title="A",narration="B",script="alert(1)"),dict(title="A",narration="B",asset="x")]:
             with self.assertRaises(ValueError):

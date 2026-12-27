@@ -18,6 +18,8 @@ Lektor jest akceptowany przed renderem. WhisperX dostarcza czasy słów, FFmpeg 
 | Opowieść obrazem | Lokalny obraz z importu, ruch kadru i nagłówek |
 | Diagram | 2–4 etykiety kolejnych etapów |
 
+Każdy komponent ma pole **Tło**: granatowe albo ciemne z siatką, poświatą akcentu i dryfującą siecią punktów. Animacje: sprężyste wejścia, zaokrąglone karty z poświatą, impulsy na połączeniach diagramu, łamanie tekstu i powolny najazd kamery; wszystko zależy tylko od czasu, więc `seek` jest dokładny.
+
 Tryb automatyczny wybiera kolejno obraz, statystyki, diagram, typografię krótkiej wypowiedzi lub motion graphics. W edytorze można zmienić komponent i obejrzeć podgląd w izolowanej ramce.
 
 ## Cache i liczniki

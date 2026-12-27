@@ -90,7 +90,7 @@ def main():
     import torch
     from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 
-    payload = json.load(sys.stdin)
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # -I ignores PYTHONUTF8; stdin would use the ANSI code page
     if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0]<6*1024**3:
         raise RuntimeError("Chatterbox wymaga CUDA i 6 GiB wolnej pamięci GPU.")
     torch.manual_seed(42)

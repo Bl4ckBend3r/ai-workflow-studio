@@ -32,6 +32,17 @@ class CanoraTests(unittest.TestCase):
                 (home/"espeak"/"eSpeak NG"/"espeak-ng.exe").unlink()
                 self.assertIsNone(canora.runtime())
 
+    def test_workers_read_utf8_stdin_under_isolated_mode(self):
+        # "Ł" is C5 81 in UTF-8; the ANSI code page turned it into a surrogate and broke espeak-ng.
+        import subprocess, sys
+        for name in ("canora_worker.py","xtts_worker.py","chatterbox_worker.py"):
+            source = (Path(narration.__file__).parent/name).read_text(encoding="utf-8")
+            line = next(l for l in source.splitlines() if "sys.stdin" in l).strip().split("  #")[0]
+            code = "import json,sys\n"+line.replace("payload = ","print(ascii(")+"))"
+            out = subprocess.run([sys.executable,"-I","-c",code],input="{\"t\": \"Łączymy\"}".encode(),
+                                 capture_output=True,check=True).stdout.decode()
+            self.assertIn("\\u0141", out, name)
+
     def test_voice_is_one_of_the_shipped_voices(self):
         self.assertIn(narration.Voice().canoraVoice,canora.VOICES)
         with self.assertRaises(ValueError):

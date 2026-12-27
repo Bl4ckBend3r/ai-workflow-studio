@@ -19,7 +19,7 @@ def main():
     sys.path.insert(0,str(model_dir))
     from g2p_pl import PolishG2P
 
-    payload = json.load(sys.stdin)
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # -I ignores PYTHONUTF8; stdin would use the ANSI code page
     start = time.monotonic()
     vocab = json.loads((model_dir/"config.json").read_text(encoding="utf-8"))["vocab"]
     voice = np.fromfile(model_dir/"voices"/f"{payload['speaker']}.bin",dtype=np.float32).reshape(-1,1,256)
