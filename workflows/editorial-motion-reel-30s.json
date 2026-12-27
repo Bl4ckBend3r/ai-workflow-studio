@@ -139,8 +139,8 @@
           "alignment": "whisperx",
           "alignmentDevice": "auto",
           "speech": {
-            "provider": "xtts",
-            "xttsVoice": "Claribel Dervla",
+            "provider": "canora",
+            "canoraVoice": "jakub",
             "style": "natural",
             "speed": 1,
             "pause": 0.25,

@@ -17,7 +17,7 @@ export function editorialReel(edge){
     ['script','storyboard','Creative Director · plan produkcji',{studio:{style:'editorial',duration:30,
       motion:'editorial-animation',director:{provider:'claude',consent:false,scenes:6}},board}],
     ['take','voice','Lektor PL · Word Alignment',{voice:{alignment:'whisperx',alignmentDevice:'auto',
-      speech:{provider:'xtts',xttsVoice:'Claribel Dervla',style:'natural',speed:1,pause:.25,pronunciation:{}}}}],
+      speech:{provider:'canora',canoraVoice:'jakub',style:'natural',speed:1,pause:.25,pronunciation:{}}}}],
     ['gate','approval','Akceptacja głosu',{}],
     ['compose','storyboard','Asset Resolver · Scene Composer',{illustrate:true}],
     ['montage','reel','Audio Mixer · montaż · Quality Gate',{reel:{animation2d:true,format:'9:16',resolution:1080,
