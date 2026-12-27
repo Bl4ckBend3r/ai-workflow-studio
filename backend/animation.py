@@ -4,12 +4,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend import editorial, local_llm, narration
+from backend import editorial, local_llm, narration, code_video
 from backend.processes import run_command
 from backend.tool_resolver import resolve_tool
 
 
-Style = Literal["flat","parallax","cartoon","motion","paper","infographic","editorial"]
+Style = Literal["flat","parallax","cartoon","motion","paper","infographic","editorial","code"]
 
 
 class Illustration(BaseModel):
@@ -20,6 +20,7 @@ class Illustration(BaseModel):
     expression: Literal["happy","curious","focused"] = "happy"
     pose: Literal["fly","hover","land"] = "fly"
     design: editorial.Design | None = None
+    code: code_video.Component | None = None
 
 
 class Studio(BaseModel):
@@ -43,7 +44,7 @@ class Voice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     alignment: Literal["whisper","whisperx"] = "whisper"
     alignmentDevice: Literal["auto","cpu","cuda"] = "auto"
-    speech: narration.Voice = Field(default_factory=lambda:narration.Voice(provider="chatterbox",style="expressive"))
+    speech: narration.Voice = Field(default_factory=lambda:narration.Voice(provider="piper",piperVoice="darkman"))
     asset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     referenceAsset: str | None = Field(default=None,pattern=r"^[a-f0-9]{32}$")
     referenceApproved: bool = Field(default=False,strict=True)
@@ -76,6 +77,10 @@ def script(config, entries, topic, plan):
         bars = (entry.get("visual") or {}).get("bars",[])
         visual = dict(renderer="hyperframes-2" if i%2==0 else "remotion",
                       template="cinematic-storytelling",overlay="none",transition="cut",bars=bars)
+        if config.style=="code":
+            params = code_video.Component.model_validate(art.get("code") or {})
+            art = dict(style="code",code=params.model_dump(),anchor=art.get("anchor"))
+            visual.update(renderer="hyperframes-2",transition="cut",bars=[])
         if config.style=="editorial":
             # Narration timing is unknown here; layer times are fixed after the takes.
             base = editorial.default_design(i,entry["text"],line,config.motion).model_dump()
@@ -124,7 +129,10 @@ def recordings(root, folder, board, voice):
                 raise ValueError("Nagranie referencyjne musi trwać od 3 do 30 sekund.")
             from backend.word_captions import check_reference
             check_reference(reference,folder)
-        tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
+        if any(s.get("illustration",{}).get("style")=="code" for s in scenes):
+            tracks = code_video.cached_speech(root,folder,lines,voice.speech,reference)
+        else:
+            tracks = narration.synthesize(folder,lines,"pl-PL",voice.speech,reference=reference)
     def measure(tracks):
         lengths = [reel.length_of(reel.probe(p,resolve_tool("ffprobe")),"audio") for p in tracks]
         frames = [max(12,math.ceil(d*24)) for d in lengths]

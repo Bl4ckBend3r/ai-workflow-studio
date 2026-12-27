@@ -635,6 +635,8 @@ User brief follows.\n"""
 @app.post("/api/reel/visual-preview")
 def visual_preview(scene: storyboard.Scene, format: Literal["9:16","16:9","1:1"] = "9:16"):
     options = scene.visual or visual_engine.Options()
+    if scene.illustration and scene.illustration.style=="code" and options.renderer not in ("hyperframes-2","remotion"):
+        options = options.model_copy(update={"renderer":"hyperframes-2","overlay":"none"})
     mode = visual_engine.production_mode(dict(scene.model_dump(exclude_none=True),index=1))
     if mode:
         options = visual_engine.direct(options,scene.narration,scene.visualPrompt,1,mode)
@@ -647,6 +649,15 @@ def visual_preview(scene: storyboard.Scene, format: Literal["9:16","16:9","1:1"]
     if scene.illustration:
         details.update(illustration=scene.illustration.model_dump(),variation=scene.variation,layers=[],
                        story=scene.narration or scene.text)
+        if scene.illustration.style=="code":
+            from backend import code_video
+            import base64
+            params = scene.illustration.code or code_video.Component()
+            details["illustration"]["code"] = params.model_dump()
+            if params.resolve(details["story"])=="image":
+                path = code_video.image(DATA,params)
+                encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+                details["layers"] = [dict(role="image",start=0,end=duration,file="data:image/"+path.suffix[1:]+";base64,"+encoded)]
     if mode and mode!="hybrid":
         details.update(productionMode=mode,subject=visual_engine.subject(scene.narration+" "+scene.visualPrompt),
                        story=scene.narration or scene.text,layers=[])
@@ -849,6 +860,13 @@ def write_storyboard(folder, scenes, timeline):
 
 
 def studio_plan(config,topic):
+    if config.style=="code":
+        from backend import code_video
+        prompt = ("Polski storyboard JSON, 6 scen. Tylko {scenes:[{narration,title,steps?,bars?}]}. "
+                  "Narracja maks. 7 słów, tytuł do 4 słów, kroki 2–4 etykiety, bars: [{label,value}] "
+                  "wyłącznie procenty z tematu. Bez kodu. Temat: "+topic)
+        return local_llm.plan(config.local,prompt,DATA/"cache"/"code-planner",
+                              lambda raw:code_video.validated_plan(raw,6))
     if config.director:
         # Creative Director: one cached Claude request per standard reel, only with consent.
         from backend import editorial

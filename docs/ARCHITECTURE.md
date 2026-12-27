@@ -1,5 +1,7 @@
 # Architecture and roadmap
 
+Aktualny przepływ generowania kodowych animacji opisuje [Code-Based Video](CODE_VIDEO.md).
+
 ## Historical 0.1.0 implementation
 
 ```

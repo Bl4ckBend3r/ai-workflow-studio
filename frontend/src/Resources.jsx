@@ -30,7 +30,7 @@ export function Usage({records}) {
   const calls = valid.flatMap(record=>record.resources.calls)
   const sum = key=>valid.reduce((n,record)=>n+(record.resources[key] || 0),0)
   const cache = key=>valid.reduce((n,record)=>n+(record.resources.cache[key] || 0),0)
-  const avoided = [['planner','planowanie'],['agent','agent'],['gpu','GPU'],['scene','sceny']]
+  const avoided = [['planner','planowanie'],['voice','lektor'],['agent','agent'],['gpu','GPU'],['scene','sceny']]
     .filter(([key])=>cache(key)).map(([key,label])=>label+' '+cache(key))
   return <div className="resource-summary">
     <p>Zapytania LLM {calls.length} · zadania GPU {sum('gpuSeconds').toFixed(2)} s · render {sum('renderSeconds').toFixed(2)} s</p>

@@ -50,7 +50,7 @@ def main():
     import torch
     from transformers import Wav2Vec2Processor,Wav2Vec2ForCTC
     home = Path(sys.argv[1])
-    config = json.load(sys.stdin)
+    config = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     device = "cuda" if config["device"]!="cpu" and torch.cuda.is_available() else "cpu"
     if config["device"]=="cuda" and device!="cuda":
         raise ValueError("Brak CUDA.")

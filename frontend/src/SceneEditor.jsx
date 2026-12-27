@@ -99,7 +99,7 @@ export default function SceneEditor({scene,sources,change,add,history,undo,redo,
           <option value={scene.mediaSource}>{scene.mediaSource}</option>}
         {media.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
       </select></label>
-      {scene.illustration?<IllustrationFields value={scene.illustration} change={v=>edit('illustration',v)}/>:
+      {scene.illustration?<IllustrationFields value={scene.illustration} text={scene.narration||scene.text} change={v=>edit('illustration',v)}/>:
         <Shots direction={scene.direction} edit={edit} media={media}/>}
       <label>Tekst narracji<textarea rows="2" maxLength="500" placeholder="Z tytułu sceny" readOnly={!!scene.illustration}
         value={scene.narration || ''} onChange={event=>edit('narration',event.target.value)}/></label>

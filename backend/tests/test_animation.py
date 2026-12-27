@@ -25,8 +25,8 @@ class AnimationTests(unittest.TestCase):
             ("Wstęp","Podróż","Wniosek")],"Temat",None)
 
     def test_explicit_voice_and_approved_script(self):
-        self.assertEqual(animation.Voice().speech.provider,"chatterbox")
-        self.assertEqual(animation.Voice().speech.style,"expressive")
+        self.assertEqual(animation.Voice().speech.provider,"piper")
+        self.assertEqual(animation.Voice().speech.piperVoice,"darkman")
         self.assertEqual(animation.Voice(speech={"provider":"windows"}).speech.provider,"windows")
         with self.assertRaises(ValueError):
             animation.Voice(speech={"provider":"auto"})
@@ -48,7 +48,8 @@ class AnimationTests(unittest.TestCase):
         metrics = '{"provider":"chatterbox","model":"v3","language":"pl","token":717,"voice":"conds.pt","style":"expressive"}'
         with (patch("backend.narration.synthesize",return_value=tracks),
               patch("backend.reel.probe",side_effect=metadata),patch.object(Path,"read_text",return_value=metrics)):
-            board, files = animation.recordings(Path("."),Path("."),self.board,animation.Voice())
+            voice = animation.Voice(speech={"provider":"chatterbox","style":"expressive"})
+            board, files = animation.recordings(Path("."),Path("."),self.board,voice)
         self.assertEqual(files[0][2]["voice"]["language"],"pl")
         self.assertEqual(board["duration"],15)
         self.assertEqual([x[0] for x in files],tracks)

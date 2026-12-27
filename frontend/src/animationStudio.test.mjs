@@ -10,8 +10,9 @@ test('2D template has typed inputs, a required audition and a vertical output',(
   const {workflow:{nodes,edges}}=animationStudio((source,target,sourceHandle,targetHandle)=>
     ({source,target,sourceHandle,targetHandle}))
   assert.equal(Object.keys(styles).length,6)
-  assert.equal(nodes[2].data.voice.speech.provider,'chatterbox')
-  assert.equal(nodes[2].data.voice.speech.style,'expressive')
+  assert.equal(nodes[2].data.voice.speech.provider,'piper')
+  assert.equal(nodes[2].data.voice.speech.piperVoice,'darkman')
+  assert.equal(nodes[2].data.voice.alignment,'whisperx')
   assert.equal(nodes[1].data.studio.duration,30)
   assert.equal(nodes[5].data.reel.captionStyle.activeColor,'#ffff00')
   assert.equal(nodes[5].data.reel.resolution,1080)

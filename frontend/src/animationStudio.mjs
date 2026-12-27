@@ -16,7 +16,8 @@ export function animationStudio(edge){
   const blocks = [
     ['topic','brief','Temat',{text:'Jak pszczoły zapylają kwiaty?'}],
     ['script','storyboard','Scenariusz i styl',{studio:{style:'flat',duration:30},board}],
-    ['take','voice','Odsłuch lektora',{voice:{speech:{provider:'chatterbox',style:'expressive',speed:1,pause:.25,pronunciation:{}}}}],
+    ['take','voice','Odsłuch lektora',{voice:{alignment:'whisperx',alignmentDevice:'auto',
+      speech:{provider:'piper',piperVoice:'darkman',style:'natural',speed:1,pause:.25,pronunciation:{}}}}],
     ['gate','approval','Akceptacja głosu',{}],
     ['illustration','storyboard','Storyboard i warstwy 2D',{illustrate:true}],
     ['edit2d','reel','Animacja, montaż i napisy',{reel:{animation2d:true,format:'9:16',resolution:1080,

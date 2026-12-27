@@ -3,6 +3,9 @@ import json
 
 
 def compose(scene):
+    if scene["illustration"].get("style")=="code":
+        from backend import code_video
+        return code_video.compose(scene)
     if scene["illustration"].get("style")=="editorial":
         from backend import editorial
         return editorial.compose(scene)

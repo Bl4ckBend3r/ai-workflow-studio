@@ -173,7 +173,7 @@ def composition(scene, width, height, preset, subtitles, *, preview=False, react
         cues.append(f'<div class="subtitle layer {caption_pos}" style="{style}" '
                     f'data-on="{cue["start"]}" data-off="{cue["end"]}">{content}</div>')
     duration = scene["duration"]
-    security = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' if preview else ""
+    security = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' if preview else ""
     playback = (f"const fit=()=>document.querySelector('main').style.zoom=Math.min(innerWidth/{width},innerHeight/{height});"
                 "addEventListener('resize',fit);fit();"
                 "requestAnimationFrame(function tick(t){seek((t/1000)%duration);requestAnimationFrame(tick)});") if preview else ""

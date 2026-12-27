@@ -42,7 +42,10 @@ def voiced(path,start,end):
             return False
         wav.setpos(round(start*rate))
         data = array("h",wav.readframes(round(end*rate)-wav.tell()))
-        return sum(abs(x)>200 for x in data)>=.008*rate*wav.getnchannels()
+        # A short fricative can have fewer than 8 ms of peaks above the
+        # threshold while still carrying substantial energy throughout.
+        return (len(data)>=.02*rate*wav.getnchannels() and
+                sum(x*x for x in data)>=len(data)*130**2)
 
 
 def evaluate(text,path,duration,observations,manual=()):
@@ -53,10 +56,15 @@ def evaluate(text,path,duration,observations,manual=()):
     if len(corrections)!=len(manual) or any(i>=len(tokens) for i in corrections):
         raise ValueError("Niepoprawny indeks korekty słowa.")
     words, unresolved = [], []
+    with wave.open(str(path)) as wav:
+        duration = min(duration,wav.getnframes()/wav.getframerate())
     for i,token in enumerate(tokens):
         entry = observations[i]
         start,end = entry.get("start"),entry.get("end")
         reason = entry.get("reason")
+        # WhisperX's final CTC frame can extend one 20 ms stride past EOF.
+        if i==len(tokens)-1 and isinstance(end,(float,int)) and duration<end<=duration+.021:
+            end = duration
         if not reason and (not isinstance(start,(float,int)) or not isinstance(end,(float,int))
                            or not 0<=start<end<=duration):
             reason = "boundary"
@@ -101,7 +109,7 @@ def align(scenes, folder, cache, device="auto"):
             raise ValueError("WhisperX PL niedostępny. Wybierz Whisper lub zainstaluj lokalny model.")
         home,python = installed
         env = dict(tool_environment("ffmpeg"),HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",
-                   HF_HUB_DISABLE_TELEMETRY="1",HF_HOME=str(home/"cache"))
+                   HF_HUB_DISABLE_TELEMETRY="1",HF_HOME=str(home/"cache"),HF_HUB_DISABLE_PROGRESS_BARS="1")
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             cwd = Path(temp)
             run_command([str(python),"-I",str(WORKER),str(home)],cwd,timeout=420,env=env,

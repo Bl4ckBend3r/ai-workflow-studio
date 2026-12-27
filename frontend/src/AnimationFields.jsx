@@ -3,7 +3,7 @@ import VoiceFields from './VoiceFields.jsx'
 import {styles} from './animationStudio.mjs'
 import catalog from '../../backend/editorial.json'
 
-const studioStyles={...styles,editorial:'Editorial Motion Graphics'}
+const studioStyles={...styles,editorial:'Editorial Motion Graphics',code:'Code-Based Video'}
 const pick=(label,value,items,set)=><label>{label}<select value={value} onChange={e=>set(e.target.value)}>
   {Object.entries(items).map(([id,name])=><option key={id} value={id}>{name.label||name}</option>)}</select></label>
 
@@ -25,7 +25,54 @@ const actions = {arrive:'Przylot',nectar:'Nektar',collect:'Zbieranie pyłku',fli
   transfer:'Przeniesienie pyłku',seed:'Kiełkowanie',
   explore:'Trasa',explain:'Objaśnienie',compare:'Porównanie'}
 
-export function IllustrationFields({value,change,script=false}){
+function CodeFields({value,change,text}){
+  const [error,setError]=useState('')
+  const [preview,setPreview]=useState(null)
+  const params=value.code||{}
+  const set=patch=>{setPreview(null);change({...value,style:'code',code:{...params,...patch}})}
+  async function upload(file){
+    if(!file)return
+    try{
+      const response=await fetch('/api/media',{method:'POST',headers:{'Content-Type':'application/octet-stream',
+        'X-Filename':encodeURIComponent(file.name)},body:file})
+      const item=await response.json()
+      if(!response.ok||item.type!=='image')throw Error('Wybierz obraz PNG, JPEG lub WebP.')
+      set({asset:item.asset,kind:'image'});setError('')
+    }catch(e){setError(e.message)}
+  }
+  async function show(){
+    try{
+      const response=await fetch('/api/reel/visual-preview',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text:text||params.title||'Podgląd',duration:5,illustration:{style:'code',code:params},
+          visual:{renderer:'hyperframes-2',overlay:'none'}})})
+      if(!response.ok)throw Error('Sprawdź parametry animacji.')
+      setPreview({html:(await response.json()).html,text});setError('')
+    }catch(e){setError(e.message)}
+  }
+  return <>
+    {pick('Komponent',params.kind||'auto',{auto:'Automatycznie',kinetic:'Typografia kinetyczna',
+      statistics:'Statystyki',motion:'Motion graphics',image:'Opowieść obrazem',diagram:'Diagram'},kind=>set({kind}))}
+    <label>Nagłówek<input maxLength={80} value={params.title||''} onChange={e=>set({title:e.target.value})}/></label>
+    <label>Akcent<input type="color" value={params.accent||'#ffcb64'} onChange={e=>set({accent:e.target.value})}/></label>
+    {['auto','image'].includes(params.kind||'auto')&&<label>Obraz<input type="file" accept=".png,.jpg,.jpeg,.webp"
+      onChange={e=>upload(e.target.files[0])}/></label>}
+    {params.asset&&<button type="button" className="secondary" onClick={()=>set({asset:null,kind:'auto'})}>Usuń obraz</button>}
+    {['auto','diagram'].includes(params.kind||'auto')&&<label>Etapy · po jednym w wierszu<textarea rows={3}
+      defaultValue={(params.steps||[]).join('\n')} onBlur={e=>set({steps:e.target.value.split('\n').filter(Boolean)})}/></label>}
+    {['auto','statistics'].includes(params.kind||'auto')&&<label>Statystyki · etykieta i procent w wierszu
+      <textarea rows={3} defaultValue={(params.bars||[]).map(b=>b.label+' '+b.value).join('\n')}
+        onBlur={e=>set({bars:e.target.value.split('\n').filter(Boolean).map(row=>{
+          const parts=row.trim().split(/\s+/)
+          return {value:Number(parts.pop().replace('%','').replace(',','.')),label:parts.join(' ')}
+        })})}/></label>}
+    <button type="button" className="secondary" onClick={show}>Podgląd animacji</button>
+    {preview&&preview.text===text&&<iframe sandbox="allow-scripts" title="Podgląd komponentu" width="216" height="384" srcDoc={preview.html}/>}
+    {error&&<p role="alert">{error}</p>}
+  </>
+}
+
+export function IllustrationFields({value,change,script=false,text}){
+  if(value.style==='code')return <CodeFields value={value} change={change} text={text}/>
   const options = {action:['Akcja',actions],pose:['Poza',{fly:'Lot',hover:'Zawis',land:'Lądowanie'}],
     expression:['Mimika',{happy:'Radość',focused:'Skupienie',curious:'Ciekawość'}]}
   if(!script)options.style=['Styl',styles]
@@ -71,14 +118,15 @@ export function StudioFields({data,change,disabled}){
         onChange={e=>update({local:{...studio.local,endpoint:e.target.value,managed:false}})}/></label></>:
       <>{board.map((s,i)=><details key={i} open><summary>Scena {i+1}</summary>
         <label>Narracja<textarea rows={3} maxLength={500} value={s.text} onChange={e=>scene(i,{text:e.target.value})}/></label>
-        {editorial?<DesignFields motion={studio.motion||'editorial-animation'} value={s.illustration?.design}
+        {studio.style==='code'?<CodeFields text={s.text} value={s.illustration||{}} change={illustration=>scene(i,{illustration})}/>:
+         editorial?<DesignFields motion={studio.motion||'editorial-animation'} value={s.illustration?.design}
           change={design=>scene(i,{illustration:{...s.illustration,style:'editorial',design}})}/>:
           studio.style==='infographic'?<label>Dane · etykieta i procent w każdym wierszu
           <textarea rows={3} defaultValue={(s.visual?.bars||[]).map(b=>b.label+' '+b.value).join('\n')}
             onBlur={e=>{
               const bars=e.target.value.split('\n').filter(Boolean).map(row=>{
                 const parts=row.trim().split(/\s+/)
-                return {value:Number(parts.pop()),label:parts.join(' ')}
+                return {value:Number(parts.pop().replace('%','').replace(',','.')),label:parts.join(' ')}
               })
               scene(i,{visual:{...s.visual,bars}})
             }}/></label>:studio.style!=='motion'&&

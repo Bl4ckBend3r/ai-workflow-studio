@@ -36,6 +36,17 @@ class ForcedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             forced.evaluate(self.text,self.path,2,self.rows,[forced.Correction(index=1,start=.6,end=.9)])
 
+    def test_ctc_boundary_and_short_fricative(self):
+        with wave.open(str(self.path),"wb") as target:
+            target.setparams((1,2,16000,0,"NONE",""))
+            target.writeframes(b"\x00\x20"*16000+b"\xb0\x00"*16000)
+        rows = [dict(start=0,end=.94),dict(start=1.96,end=2.02)]
+        words,missing = forced.evaluate(self.text,self.path,2,rows)
+        self.assertEqual(missing,[])
+        self.assertEqual(words[-1]["end"],2)
+        rows[-1]["end"]=2.05
+        self.assertEqual(forced.evaluate(self.text,self.path,2,rows)[1][0]["reason"],"boundary")
+
     def test_missing_runtime_is_explicit(self):
         scene = dict(layers=[dict(role="voice",path=self.path)],captions=[dict(text=self.text,start=0,end=2)])
         with patch.object(forced,"runtime",return_value=None),self.assertRaisesRegex(ValueError,"niedostępny"):

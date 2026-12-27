@@ -366,6 +366,17 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
             compiled["variation"] = scene.variation
             compiled["visual"]["overlay"] = "none"
             compiled["layers"] = [layer for layer in final_layers if layer["role"]!="text"]
+            if scene.illustration.style=="code":
+                from backend import code_video
+                if compiled["visual"].get("renderer") not in {"hyperframes-2","remotion"}:
+                    raise ValueError("Komponenty kodowe wymagają HyperFrames lub Remotion.")
+                component = scene.illustration.code or code_video.Component()
+                compiled["illustration"]["code"] = component.model_dump()
+                if component.resolve(compiled["story"])=="image":
+                    path = code_video.image(root,component)
+                    compiled["layers"].append(dict(role="image",path=path,start=0,end=duration,node="code-image"))
+                    compiled["visual"]["motion"]["media"] = visual_engine.Motion(keyframes=[
+                        {"at":0,"scale":1.1,"x":-3},{"at":1,"scale":1.22,"x":3}]).model_dump()
         if compiled.get("transition")=="match" and output:
             previous = output[-1]
             for shot in (previous,compiled):
@@ -733,6 +744,9 @@ def render(settings, received, root, folder, *, selected=None):
     if settings.animation2d:
         from backend import illustration
         versions["illustration"] = fingerprint(Path(illustration.__file__),{})
+        if any(s.illustration.style=="code" for s in scenes):
+            from backend import code_video
+            versions["illustration"] = [versions["illustration"],fingerprint(Path(code_video.__file__),{})]
         if editorial_reel:
             versions["illustration"] = [versions["illustration"],fingerprint(Path(editorial.__file__),{}),
                                         fingerprint(Path(editorial.__file__).with_name("editorial.json"),{})]
