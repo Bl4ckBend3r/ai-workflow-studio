@@ -120,9 +120,9 @@ def cached_plan(target: Path, validate, generate, prompt):
         except (ValueError,TypeError,KeyError,OSError):
             pass
     text = generate()
-    result = validate(text)
+    # Keep the paid answer even if it fails validation: a fixed validator can reuse it.
     with TemporaryDirectory(dir=target.parent) as tmp:
         path = Path(tmp)/"answer.json"
         path.write_text(text,encoding="utf-8")
         path.replace(target)
-    return result
+    return validate(text)

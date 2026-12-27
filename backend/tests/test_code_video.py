@@ -57,3 +57,13 @@ class CodeVideoTests(unittest.TestCase):
             for _ in range(2):
                 resource_manager.cached_plan(cache,lambda text:code_video.validated_plan(text,1),generate,"Temat")
             generate.assert_called_once()
+
+    def test_rejected_answer_is_kept_for_a_fixed_validator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache=Path(tmp)/"script.json"
+            generate=Mock(return_value='{"x":1}')
+            def strict(text): raise ValueError("bad")
+            with self.assertRaises(ValueError):
+                resource_manager.cached_plan(cache,strict,generate,"Temat")
+            self.assertEqual(resource_manager.cached_plan(cache,lambda text:text,generate,"Temat"),'{"x":1}')
+            generate.assert_called_once()

@@ -58,10 +58,12 @@ class EditorialTests(unittest.TestCase):
     def test_out_of_range_depth_and_rotate_are_clamped(self):
         raw = json.loads(plan_text().strip("`json\n"))
         raw["scenes"][0]["design"]["layers"][0].update(depth=4, rotate=180)
-        raw["scenes"][1]["design"]["layers"][0].update(depth=-2, rotate=-90)
+        raw["scenes"][1]["design"]["layers"][0].update(depth=-2, rotate=-90, x=140, unit="kwiatów")
+        raw["scenes"][2]["design"]["layers"][0].update(unit="bardzo-długa-jednostka")
         entries = editorial.entries(json.dumps(raw), 6)
-        first, second = (e["illustration"]["design"]["layers"][0] for e in entries[:2])
-        self.assertEqual((first["depth"], first["rotate"], second["depth"], second["rotate"]), (3, 45, 0, -45))
+        first, second, third = (e["illustration"]["design"]["layers"][0] for e in entries[:3])
+        self.assertEqual((first["depth"], first["rotate"], second["depth"], second["rotate"], second["x"]), (3, 45, 0, -45, 100))
+        self.assertEqual((second["unit"], len(third["unit"])), ("kwiatów", 12))
 
     def test_prompt_is_single_request_with_word_budget(self):
         text = editorial.prompt("Jak powstaje miód", 6)

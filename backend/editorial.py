@@ -73,7 +73,7 @@ class Layer(BaseModel):
     text: str = Field(default="", max_length=48)
     asset: str | None = Field(default=None, max_length=24)
     value: float | None = Field(default=None, ge=-1e9, le=1e9, allow_inf_nan=False)
-    unit: str = Field(default="", max_length=6)
+    unit: str = Field(default="", max_length=12)
     x: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)
     y: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)
     w: float = Field(default=30, ge=2, le=100, allow_inf_nan=False)
@@ -146,22 +146,37 @@ kind: {options['kinds']}. enter: {options['enters']}. exit: {options['exits']}.
 asset tylko dla kind icon, jedno z: {options['icons']}.
 Każda scena 3-7 warstw, co najmniej dwie graficzne (nie word ani card). x,y,w,h to procenty pola grafiki pod nagłówkiem
 i nad napisami; warstwy nie mogą się zasłaniać tekstem. counter i bar wymagają value (bar 0-100), tylko dla liczb
-z narracji. depth 0-3, rotate od -45 do 45. text najwyżej 48 znaków. at to moment wejścia jako ułamek sceny 0-0.85; anchor warstwy to słowo z narracji.
+z narracji. depth 0-3, rotate od -45 do 45. text najwyżej 48 znaków, unit najwyżej 12. at to moment wejścia jako ułamek sceny 0-0.85; anchor warstwy to słowo z narracji.
 Bez kodu, adresów URL i opisów poza JSON.
 Temat: {topic}"""
+
+
+def _fit_layer(layer):
+    for name, field in Layer.model_fields.items():
+        value = layer.get(name)
+        bounds = {type(m).__name__: m for m in field.metadata}
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if "Ge" in bounds:
+                value = max(bounds["Ge"].ge, value)
+            if "Le" in bounds:
+                value = min(bounds["Le"].le, value)
+            layer[name] = value
+        elif isinstance(value, str) and name in ("text", "unit") and "MaxLen" in bounds:
+            layer[name] = value[:bounds["MaxLen"].max_length].strip()
 
 
 def entries(text, count, duration=SECONDS):
     """Creative Director answer -> storyboard entries. Raises on any invalid plan."""
     match = re.search(r"\{.*\}", text, re.S)
     raw = json.loads(match.group(0) if match else text)
-    # Claude sometimes overshoots depth/rotate; clamp these purely visual values instead of losing the request.
-    for scene in raw.get("scenes") or [] if isinstance(raw, dict) else []:
-        for layer in [l for l in ((scene or {}).get("design") or {}).get("layers") or [] if isinstance(l, dict)]:
-            if isinstance(layer.get("depth"), int) and not isinstance(layer["depth"], bool):
-                layer["depth"] = min(3, max(0, layer["depth"]))
-            if isinstance(layer.get("rotate"), (int, float)) and not isinstance(layer["rotate"], bool):
-                layer["rotate"] = min(45, max(-45, layer["rotate"]))
+    # Claude overshoots purely visual limits; fit them instead of losing the paid request.
+    for scene in (raw.get("scenes") or []) if isinstance(raw, dict) else []:
+        design = (scene or {}).get("design") if isinstance(scene, dict) else None
+        if isinstance(design, dict) and isinstance(design.get("headline"), str):
+            design["headline"] = design["headline"][:42].strip()
+        for layer in (design or {}).get("layers") or [] if isinstance(design, dict) else []:
+            if isinstance(layer, dict):
+                _fit_layer(layer)
     plan = Plan.model_validate(raw)
     if len(plan.scenes) != count:
         raise ValueError("Plan Creative Director ma niewłaściwą liczbę scen.")
