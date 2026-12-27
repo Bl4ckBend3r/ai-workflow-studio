@@ -118,6 +118,11 @@ class EditorialTests(unittest.TestCase):
         config = animation.Studio(style="editorial", duration=30, director={"consent": False})
         with self.assertRaisesRegex(ValueError, "zgodę"):
             main.studio_plan(config, "Miód")
+        typed = [dict(text=f"Scena {i}", duration=5) for i in range(6)]
+        with patch.object(main, "run_agent") as agent:
+            board, _ = animation.script(config, typed, "Miód", main.studio_plan)
+        agent.assert_not_called()
+        self.assertEqual([s["text"] for s in board["scenes"]], [t["text"] for t in typed])
         config = animation.Studio(style="editorial", duration=30, director={"consent": True})
         with patch.object(main, "run_agent", return_value={"text": plan_text()}) as agent, \
                 patch.object(main.resources, "cached_plan", side_effect=lambda target, validate, generate, prompt:

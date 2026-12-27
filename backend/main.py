@@ -983,7 +983,7 @@ def advance(run_id: str):
             if kind == "storyboard":
                 board = data.get("board")
                 if "studio" in data and run["mode"]=="execute":
-                    if data["studio"].get("director") and not run["allow_external_ai"]:
+                    if (data["studio"].get("director") or {}).get("consent") and not run["allow_external_ai"]:
                         raise ValueError("Creative Director wymaga zgody na zewnętrzne AI w tym wykonaniu.")
                     scenes, timeline = animation.script(animation.Studio.model_validate(data["studio"]),
                                                         board,previous,studio_plan)
@@ -995,7 +995,8 @@ def advance(run_id: str):
                     scenes, timeline = storyboard.build(animation.approved(board,original["scenes"]),"")
                 else:
                     scenes, timeline = storyboard.build(board, previous)
-                source = ("plan Creative Director (Claude, cache)" if (data.get("studio") or {}).get("director")
+                source = ("plan Creative Director (Claude, cache)" if ((data.get("studio") or {}).get("director") or {}).get("consent")
+                          else "plan lokalny · JSON" if (data.get("studio") or {}).get("local")
                           else "podział bez modelu AI")
                 result = dict(text="\n".join(x["text"] for x in scenes["scenes"]),
                               note=f"{len(scenes['scenes'])} scen · {scenes['duration']:g} s · {source}",

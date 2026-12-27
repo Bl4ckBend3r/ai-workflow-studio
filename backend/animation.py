@@ -62,7 +62,8 @@ def script(config, entries, topic, plan):
     from backend import storyboard
     if not topic.strip():
         raise ValueError("Wpisz temat animacji.")
-    if config.local or config.director:
+    # A director without consent keeps the scenes typed in the block.
+    if config.local or (config.director and config.director.consent):
         entries = plan(config,topic)
     if not entries or len(entries)>12:
         raise ValueError("Wpisz od 1 do 12 scenariuszowych kwestii lub wybierz lokalny planer.")

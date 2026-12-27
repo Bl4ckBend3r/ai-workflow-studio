@@ -21,6 +21,8 @@ import ModelsPanel from './ModelsPanel.jsx';
 import SceneProgress from './SceneProgress.jsx';
 import VideoFields from './ImageVideoFields.jsx';
 
+import {suggestTimes} from './speechHints.mjs'
+
 const SceneVisualFields=React.lazy(()=>import('./SceneVisualFields.jsx'));
 const ReelFields=React.lazy(()=>import('./ReelFields.jsx'));
 const ports=portRules(portSpec);
@@ -320,6 +322,9 @@ function Approval({run,decision}){
  const [edits,setEdits]=useState({})
  const corrections=Object.fromEntries(takes.map(file=>[file.id,Object.values(edits[file.id]||{})]))
  function edit(file,index,key,value){
+ function hint(){
+  setEdits(old=>Object.fromEntries(takes.map(file=>[file.id,{...suggestTimes(file.metadata.speechCheck,file.metadata.duration),...old[file.id]}])))
+ }
   setEdits(old=>({...old,[file.id]:{...old[file.id],[index]:{...old[file.id]?.[index],index,[key]:value}}}))
  }
  const ready=takes.every(file=>{
@@ -352,6 +357,8 @@ function Approval({run,decision}){
     }).map(w=>w.reason==='silence'?`Scena ${i+1}: „${w.text}” bez mowy, nagraj ponownie`:`Scena ${i+1}: wpisz Od i Do dla „${w.text}”`))
   ].filter(Boolean).join(' · ')}</p>}
   <button className="primary" disabled={!ready} onClick={()=>decision(true,heard,corrections)}>Zatwierdź</button>
+  {takes.some(f=>f.metadata.speechCheck?.unresolved?.some(w=>w.reason!=='silence'))&&
+   <button className="secondary" title="Czasy z przerw między sąsiednimi słowami. Sprawdź je odsłuchem." onClick={hint}>Podpowiedz czasy słów</button>}
   <button className="secondary" onClick={()=>decision(false)}>Odrzuć</button>
  </div>
 }
