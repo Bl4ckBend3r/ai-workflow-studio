@@ -30,11 +30,11 @@ export function codeDrivenReel(edge){
   Object.entries(labels).forEach(([id,label])=>{node(id).data.label=label})
   node('topic').data.text='Dlaczego bez pszczół zniknie część jedzenia?'
   const scenes=[
-    ['Bez pszczół z talerza zniknęłaby duża część jedzenia.',{kind:'kinetic',title:'Pszczoły to podstawa'}],
+    ['Bez pszczół z talerza zniknęłaby duża część jedzenia.',{kind:'block',block:'headline-slam',title:'Bez pszczół mniej jedzenia'}],
     ['Pszczoła przenosi pyłek z kwiatu na kwiat. Tak powstają owoce.',{kind:'character',title:'Poznaj zapylacza'}],
-    ['Aż trzy czwarte głównych upraw żywności częściowo zależy od zapylaczy.',{kind:'counter',title:'Uprawy i zapylacze',number:75,unit:'%'}],
+    ['Aż trzy czwarte głównych upraw żywności częściowo zależy od zapylaczy.',{kind:'block',block:'count-up',title:'Uprawy i zapylacze',number:75,unit:'%'}],
     ['Pyłek trafia na słupek, roślina zawiązuje owoc, a w nim nasiona.',{kind:'diagram',title:'Jak to działa',steps:['Pyłek','Słupek','Owoc','Nasiona']}],
-    ['Posadź kwiaty na balkonie i nie pryskaj kwitnących roślin.',{kind:'reveal',title:'Co możesz zrobić'}],
+    ['Posadź kwiaty na balkonie i nie pryskaj kwitnących roślin.',{kind:'block',block:'marker-highlight',title:'Posadź kwiaty dla pszczół'}],
     ['Pomóż pszczołom, a one dalej będą karmić nas wszystkich.',{kind:'svg',title:'Zapamiętaj',icon:'heart'}]
   ]
   // The character scene needs your own PNG cutout: pick it in scene 2 before the first run.

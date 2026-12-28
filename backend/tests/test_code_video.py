@@ -47,6 +47,30 @@ class CodeVideoTests(unittest.TestCase):
                     result = subprocess.run([node,"--check",str(path)],capture_output=True,text=True)
                     self.assertEqual(result.returncode,0,f"{style}/{kind}: {result.stderr[-300:]}")
 
+    def test_hyperframes_blocks_are_offline_scene_timed_and_validated(self):
+        import shutil, subprocess
+        extras = {"count-up":dict(number=75,unit="%"),"chart-story":dict(bars=[dict(label="A",value=20),dict(label="B",value=80)]),
+                  "constellation-hub":dict(steps=["A","B","C"])}
+        node = shutil.which("node")
+        for name in code_video.BLOCK_NAMES:
+            body, scripts = code_video.block_source(name)
+            # HyperFrames would hide an inner clip after its own data-duration, before the scene ends.
+            self.assertNotRegex(body,r'data-(start|duration)=')
+            css, markup, script = code_video.compose(dict(story="Bez pszczół mniej jedzenia",illustration=dict(
+                code=dict(kind="block",block=name,**extras.get(name,{})))))
+            self.assertNotRegex(markup+script,r"src=\\?[\"']https?:")
+            self.assertIn("GSAP",markup)
+            if node:
+                with tempfile.TemporaryDirectory() as tmp:
+                    for i,code in enumerate([script,*scripts]):
+                        path = Path(tmp,f"{i}.js"); path.write_text(code,encoding="utf-8")
+                        result = subprocess.run([node,"--check",str(path)],capture_output=True,text=True)
+                        self.assertEqual(result.returncode,0,f"{name}/{i}: {result.stderr[-300:]}")
+        self.assertEqual(code_video.block_vars(code_video.Component(kind="block",block="count-up",number=75,unit="%"),"x")["end"],75)
+        for bad in [dict(block="count-up"),dict(block="chart-story",bars=[dict(label="A",value=1)]),dict(block="constellation-hub",steps=["A"])]:
+            with self.assertRaises(ValueError):
+                code_video.Component(kind="block",**bad)
+
     def test_style_sets_effects_and_fonts_unless_overridden(self):
         def spec(**code):
             script = code_video.compose(dict(story="Tekst",illustration=dict(code=dict(kind="kinetic",**code))))[2]

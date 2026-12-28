@@ -18,6 +18,21 @@ Kod: `backend/code_video.py` (`COMMON`, `COMPONENTS`). Płótno 540 × 960 skalo
 | character · postać | PNG/WebP z przezroczystym tłem, biały obrys, paralaksa; tylko HyperFrames |
 | image · opowieść obrazem | lokalny obraz z ruchem kadru |
 
+## Bloki HyperFrames (`kind: "block"`, pole `block`)
+
+Gotowe prymitywy z rejestru HyperFrames (Apache-2.0), skopiowane do `backend/hf_blocks/` razem z GSAP 3.14.2 z instalacji HyperFrames CLI, więc działają offline. Blok rysuje się w DOM nad tłem stylu z canvasu; scena przewija jego oś GSAP (`seek`), czas bloku = czas sceny. Tylko renderer HyperFrames.
+
+| `block` | Dane | Uwagi |
+|---|---|---|
+| `headline-slam` | `title` | tytuł z uderzeniem, łamany na wiersze |
+| `per-word-rise` | tekst sceny (16 słów) | słowa wznoszą się kaskadą |
+| `marker-highlight` | `title` | najdłuższe słowo dostaje okrąg (Dark Red) lub zakreślenie |
+| `count-up` | `number`, `unit` | licznik; poświata, gdy efekt `glow` |
+| `chart-story` | `bars` (≥2), `unit` | wykres kolumnowy, ostatnia wartość wyróżniona |
+| `constellation-hub` | `title`, `steps` (≥2) | hub z węzłami i rysowanymi łącznikami |
+
+Kolor akcentu i font idą przez zmienne CSS (`--brand`, `--accent`, `--fg`, `--font-display`). Przy kopiowaniu usuwane są atrybuty `data-start`/`data-duration` wewnętrznych klipów: HyperFrames ukrywałby je po ich własnym czasie (3 s). Nowy blok: `npx hyperframes add <nazwa>` w katalogu tymczasowym, skopiuj HTML do `hf_blocks/`, usuń `<script src=…gsap…>`, dopisz nazwę do `BLOCK_NAMES` i mapowanie w `block_vars`.
+
 ## Efekty (`effects`, `intensity` 0–2)
 
 spring (sprężyna), blur (rozmycie ruchu), underline (odręczne podkreślenie i okrąg), zoom (dynamiczny zoom), parallax, shake (drganie kamery), glow, gradient (animowany), particles. `effects: null` bierze zestaw ze stylu.

@@ -1,5 +1,7 @@
 """Declarative scene parameters and fixed, seekable animation components."""
+import functools
 import json
+import re
 import hashlib
 import shutil
 import tempfile
@@ -97,10 +99,45 @@ ICONS = {
 Effect = Literal["spring","blur","underline","zoom","parallax","shake","glow","gradient","particles"]
 
 
+BLOCKS = Path(__file__).with_name("hf_blocks")
+# Vendored HyperFrames registry primitives (Apache-2.0); GSAP from the HyperFrames CLI vendor folder.
+TEXT_BLOCKS = ("headline-slam","per-word-rise","marker-highlight")
+BLOCK_NAMES = ["headline-slam","per-word-rise","marker-highlight","count-up","chart-story","constellation-hub"]
+
+
+@functools.cache
+def block_source(name):
+    page = (BLOCKS/f"{name}.html").read_text(encoding="utf-8")
+    inner = re.search(r"<template>(.*)</template>",page,re.S).group(1)
+    # The scene owns timing: HyperFrames would hide inner clips after their own data-duration.
+    inner = re.sub(r'\sdata-(?:composition-id|start|duration|track-index|fps)="[^"]*"',"",inner)
+    return re.sub(r"<script>(.*?)</script>","",inner,flags=re.S), re.findall(r"<script>(.*?)</script>",inner,re.S)
+
+
+def block_vars(params, text):
+    words = text.split()
+    title = params.title or text[:80]
+    longest = max(title.split(),key=len,default="")
+    return {
+        "headline-slam": dict(text=title,accent_word_index=0),
+        "per-word-rise": dict(text=" ".join(words[:16]),split="word"),
+        "marker-highlight": dict(text=title,emphasis_word=longest.strip(".,!?:;"),
+                                 style="circle" if params.style=="dark-red" else "highlight",draw_at=1.2),
+        "count-up": dict(start=0,end=params.number,suffix=params.unit,
+                         glow="glow" in (params.effects or (STYLES.get(params.style) or {}).get("effects",[]))),
+        "chart-story": dict(type="bars",data=", ".join(f"{b.value:g}" for b in params.bars),
+                            labels=", ".join(b.label for b in params.bars),unit=params.unit or "%",
+                            emphasize=len(params.bars)-1),
+        "constellation-hub": dict(hub_label=title if len(title)<=12 else max(title.split(),key=len)[:12],
+                                  nodes=",".join(params.steps)),
+    }[params.block] | dict(accent="green",exit="none")
+
+
 class Component(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["auto","kinetic","statistics","motion","image","diagram",
-                  "reveal","counter","chart","mockup","character","svg"] = "auto"
+                  "reveal","counter","chart","mockup","character","svg","block"] = "auto"
+    block: Literal[tuple(BLOCK_NAMES)] = "headline-slam"
     title: str = Field(default="",max_length=80)
     bars: list[visual_engine.Bar] = Field(default_factory=list,max_length=4)
     steps: list[str] = Field(default_factory=list,max_length=4)
@@ -129,6 +166,12 @@ class Component(BaseModel):
             raise ValueError("Wykres wymaga co najmniej dwóch wartości.")
         if self.kind=="statistics" and not self.bars:
             raise ValueError("Dodaj co najmniej jedną wartość procentową.")
+        if self.kind=="block" and self.block=="count-up" and not self.number:
+            raise ValueError("Podaj liczbę licznika.")
+        if self.kind=="block" and self.block=="chart-story" and len(self.bars)<2:
+            raise ValueError("Wykres wymaga co najmniej dwóch wartości.")
+        if self.kind=="block" and self.block=="constellation-hub" and len(self.steps)<2:
+            raise ValueError("Podaj co najmniej dwa etapy diagramu.")
         if self.kind=="diagram" and len(self.steps)<2:
             raise ValueError("Podaj co najmniej dwa etapy diagramu.")
         return self
@@ -182,10 +225,30 @@ def compose(scene):
         # The canvas draws the PNG itself (white outline); the <img> only loads it.
         css += "main img.media{opacity:0}"
     markup = '<canvas class="code-stage" width="1080" height="1920"></canvas>'
+    if kind=="block":
+        body, scripts = block_source(params.block)
+        gsap = (BLOCKS/"gsap.min.js").read_text(encoding="utf-8")
+        # Data blocks sit under the canvas title; text blocks use the whole safe area.
+        top = "7%" if params.block in TEXT_BLOCKS else "24%"
+        css += f".hf-block{{position:absolute;left:4%;right:4%;top:{top};bottom:27%;z-index:5;--bg:transparent}}"
+        markup += (f'<script>{gsap}</script><div class="hf-block" style="--brand:{params.accent};--accent:{params.accent};'
+                   f'--accent-2:{params.accent};--fg:{(look or {}).get("fg","#f9f8f2")};--font-display:{font}">'
+                   '</div>')
+        mount = ("window.__hyperframes={getVariables:()=>("+json.dumps(block_vars(params,text),ensure_ascii=False).replace("<","\\u003c")
+                 +")};const hfHost=document.querySelector('.hf-block');"
+                 # Injected from a string: a <template> in the page would be mounted again by HyperFrames.
+                 +"hfHost.innerHTML="+json.dumps(body).replace("<","\\u003c")+";"
+                 "document.getElementById('root').dataset.duration=duration;"
+                 +"".join("{const s=document.createElement('script');s.textContent="+json.dumps(x).replace("<","\\u003c")+";hfHost.append(s)}" for x in scripts)
+                 # HyperFrames would treat the block root as a timed clip and hide it after its own data-duration.
+                 +"['data-duration','data-fps'].forEach(a=>document.getElementById('root').removeAttribute(a));"
+                 +f"const hfTimeline=(window.__timelines||{{}})[{json.dumps(params.block)}];\n")
+        return css,markup,"const spec="+data+";\n"+mount+COMMON+COMPONENTS[kind]
     return css,markup,"const spec="+data+";\n"+COMMON+COMPONENTS[kind]
 
 
 COMMON = """
+const TEXT_BLOCKS=""" + json.dumps(TEXT_BLOCKS) + """;
 const pen=document.querySelector('.code-stage').getContext('2d');
 const accent=spec.accent, dark=spec.theme==='dark', I=spec.intensity, fx=new Set(spec.effects);
 const L=spec.look||{bg:dark?['#0b1020','#03040a']:['#1c5162','#102939'],fg:'#f9f8f2',ink:'#102939',
@@ -294,7 +357,7 @@ function backdrop(p){
 function panel(p){
   pen.setTransform(2,0,0,2,0,0);pen.clearRect(0,0,540,960);
   backdrop(p);decor(p);if(fx.has('particles'))particles(p);
-  if(!['motion','mockup'].includes(spec.kind)){
+  if(!['motion','mockup'].includes(spec.kind)&&!(spec.kind==='block'&&TEXT_BLOCKS.includes(spec.block))){
     const q=progress(p,0,.12);
     pen.save();pen.globalAlpha=q;blurred(q,40,o=>label(spec.title,270,173+18*(1-q)+o,35,white,460,dark?12:0));
     if(fx.has('underline')){pen.font=font(35);scribble(270,198,Math.min(460,pen.measureText(spec.title).width)+20,progress(p,.1,.2),3)}
@@ -317,6 +380,8 @@ function art(p){
 """
 
 COMPONENTS = {
+    # The registry block draws itself in DOM; the canvas keeps the style backdrop under it.
+    "block": "function draw(p){hfTimeline&&hfTimeline.seek(p*duration,false)}\n",
     "kinetic": """
 function draw(p){
   const words=spec.words, size=Math.min(60,560/Math.max(5,words.length)+14), rows=[[]], hand=L.hand!==F;

@@ -28,7 +28,9 @@ export const codeStyles={custom:{label:'Własny (akcent i tło)'},
   cinematic:{label:'Cinematic Storytelling',accent:'#ffb36b'}}
 const codeKinds={auto:'Automatycznie',kinetic:'Typografia kinetyczna',reveal:'Odsłanianie tekstu',
   statistics:'Statystyki',counter:'Licznik',chart:'Wykres kolumnowy',diagram:'Diagram',motion:'Motion graphics',
-  mockup:'Makieta aplikacji',svg:'Animowana ikona SVG',character:'Postać PNG z obrysem',image:'Opowieść obrazem'}
+  mockup:'Makieta aplikacji',svg:'Animowana ikona SVG',character:'Postać PNG z obrysem',image:'Opowieść obrazem',block:'Blok HyperFrames'}
+const codeBlocks={'headline-slam':'Tytuł z uderzeniem','per-word-rise':'Słowa wznoszące się','marker-highlight':'Marker na słowie',
+  'count-up':'Licznik HyperFrames','chart-story':'Wykres HyperFrames','constellation-hub':'Hub z węzłami'}
 const codeEffects={spring:'Sprężyna',blur:'Rozmycie ruchu',underline:'Odręczne podkreślenie',zoom:'Dynamiczny zoom',
   parallax:'Paralaksa',shake:'Drganie kamery',glow:'Poświata',gradient:'Animowany gradient',particles:'Cząsteczki'}
 const codeFonts={style:'Jak w stylu',bold:'Gruby bezszeryfowy',serif:'Szeryfowy',mono:'Monospace',hand:'Odręczny'}
@@ -79,17 +81,19 @@ function CodeFields({value,change,text}){
           set({effects:e.target.checked?[...list,id]:list.filter(x=>x!==id)})}}/> {name}</label>)}
       {params.effects!=null&&<button type="button" className="secondary" onClick={()=>set({effects:null})}>Efekty stylu</button>}
     </fieldset>
-    {params.kind==='counter'&&<><label>Liczba<input type="number" min="0" step="any" value={params.number||0}
-      onChange={e=>set({number:+e.target.value})}/></label>
+    {params.kind==='block'&&pick('Blok',params.block||'headline-slam',codeBlocks,block=>set({block}))}
+    {(params.kind==='counter'||(params.kind==='block'&&['count-up','chart-story'].includes(params.block)))&&<>
+      {params.block!=='chart-story'||params.kind!=='block'?<label>Liczba<input type="number" min="0" step="any" value={params.number||0}
+      onChange={e=>set({number:+e.target.value})}/></label>:null}
       <label>Jednostka<input maxLength={6} value={params.unit||''} onChange={e=>set({unit:e.target.value})}/></label></>}
     {params.kind==='svg'&&pick('Ikona',params.icon||'bolt',codeIcons,icon=>set({icon}))}
     {['auto','image','character'].includes(params.kind||'auto')&&<label>{params.kind==='character'?'Postać · PNG z przezroczystym tłem':'Obraz'}
       <input type="file" accept={params.kind==='character'?'.png,.webp':'.png,.jpg,.jpeg,.webp'}
       onChange={e=>upload(e.target.files[0])}/></label>}
     {params.asset&&<button type="button" className="secondary" onClick={()=>set({asset:null,kind:'auto'})}>Usuń obraz</button>}
-    {['auto','diagram','mockup'].includes(params.kind||'auto')&&<label>{params.kind==='mockup'?'Pozycje ekranu':'Etapy'} · po jednym w wierszu<textarea rows={3}
+    {(['auto','diagram','mockup'].includes(params.kind||'auto')||(params.kind==='block'&&params.block==='constellation-hub'))&&<label>{params.kind==='mockup'?'Pozycje ekranu':'Etapy'} · po jednym w wierszu<textarea rows={3}
       defaultValue={(params.steps||[]).join('\n')} onBlur={e=>set({steps:e.target.value.split('\n').filter(Boolean)})}/></label>}
-    {['auto','statistics','chart'].includes(params.kind||'auto')&&<label>Statystyki · etykieta i procent w wierszu
+    {(['auto','statistics','chart'].includes(params.kind||'auto')||(params.kind==='block'&&params.block==='chart-story'))&&<label>Statystyki · etykieta i procent w wierszu
       <textarea rows={3} defaultValue={(params.bars||[]).map(b=>b.label+' '+b.value).join('\n')}
         onBlur={e=>set({bars:e.target.value.split('\n').filter(Boolean).map(row=>{
           const parts=row.trim().split(/\s+/)

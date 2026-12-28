@@ -16,5 +16,6 @@ test('Code Driven Reel: one block per stage, 30 fps fixed length, Dark Red scene
   assert.ok(board.every(s=>s.illustration.code.style==='dark-red'&&s.visual.renderer==='hyperframes-2'))
   assert.equal(board[1].illustration.code.kind,'character')
   assert.equal(board[1].illustration.code.asset,undefined)
+  assert.deepEqual(board.map(s=>s.illustration.code.block).filter(Boolean),['headline-slam','count-up','marker-highlight'])
   assert.deepEqual(workflow.budget,{maxRequests:1,maxTokens:2048})
 })

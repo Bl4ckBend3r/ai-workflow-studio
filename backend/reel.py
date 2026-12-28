@@ -373,6 +373,8 @@ def compile_scenes(settings, scenes, inputs, root, ffprobe, folder, board_entrie
                 component = scene.illustration.code or code_video.Component()
                 compiled["illustration"]["code"] = component.model_dump()
                 kind = component.resolve(compiled["story"])
+                if kind=="block" and compiled["visual"]["renderer"]!="hyperframes-2":
+                    raise ValueError("Bloki HyperFrames wymagają renderera HyperFrames.")
                 if kind=="character":
                     path = code_video.image(root,component)
                     if path.suffix not in (".png",".webp") or compiled["visual"]["renderer"]!="hyperframes-2":
@@ -755,7 +757,8 @@ def render(settings, received, root, folder, *, selected=None):
         versions["illustration"] = fingerprint(Path(illustration.__file__),{})
         if any(s.illustration.style=="code" for s in scenes):
             from backend import code_video
-            versions["illustration"] = [versions["illustration"],fingerprint(Path(code_video.__file__),{})]
+            versions["illustration"] = [versions["illustration"],fingerprint(Path(code_video.__file__),{}),
+                                        *[fingerprint(f,{}) for f in sorted(code_video.BLOCKS.glob("*"))]]
         if editorial_reel:
             versions["illustration"] = [versions["illustration"],fingerprint(Path(editorial.__file__),{}),
                                         fingerprint(Path(editorial.__file__).with_name("editorial.json"),{})]

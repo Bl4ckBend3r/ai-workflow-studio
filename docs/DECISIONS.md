@@ -7,3 +7,4 @@
 - **Regeneracja sceny.** Przez cache scen: ponowne uruchomienie renderuje tylko zmienione sceny. Nowy lektor wymaga ponownego odsłuchu.
 - **Remotion** pozostaje opcjonalny; postać działa tylko w HyperFrames.
 - **Skills.** Impeccable i UI UX Pro Max nie są zainstalowane; style zaprojektowano bez nich (kontrast, hierarchia, strefy bezpieczne).
+- **Bloki HyperFrames vendorowane, nie pobierane w locie.** Rejestr wymaga sieci przy `add`, a render ma działać offline. 6 prymitywów i GSAP leżą w `backend/hf_blocks/`, wpisane do odcisku cache scen. Wstrzykiwane z ciągu JS (nie `<template>`), bo HyperFrames montuje szablony sam.

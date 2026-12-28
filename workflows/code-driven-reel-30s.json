@@ -36,8 +36,9 @@
                 "style": "dark-red",
                 "accent": "#ff2a2a",
                 "intensity": 1,
-                "kind": "kinetic",
-                "title": "Pszczoły to podstawa"
+                "kind": "block",
+                "block": "headline-slam",
+                "title": "Bez pszczół mniej jedzenia"
               }
             },
             "visual": {
@@ -74,7 +75,8 @@
                 "style": "dark-red",
                 "accent": "#ff2a2a",
                 "intensity": 1,
-                "kind": "counter",
+                "kind": "block",
+                "block": "count-up",
                 "title": "Uprawy i zapylacze",
                 "number": 75,
                 "unit": "%"
@@ -120,8 +122,9 @@
                 "style": "dark-red",
                 "accent": "#ff2a2a",
                 "intensity": 1,
-                "kind": "reveal",
-                "title": "Co możesz zrobić"
+                "kind": "block",
+                "block": "marker-highlight",
+                "title": "Posadź kwiaty dla pszczół"
               }
             },
             "visual": {
